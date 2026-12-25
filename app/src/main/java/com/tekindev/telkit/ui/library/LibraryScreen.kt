@@ -1,9 +1,14 @@
 package com.tekindev.telkit.ui.library
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,24 +38,35 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.MenuBook
+import androidx.compose.material.icons.automirrored.rounded.Sort
 import androidx.compose.material.icons.automirrored.rounded.TextSnippet
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Clear
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.Favorite
+import androidx.compose.material.icons.rounded.FavoriteBorder
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeTopAppBar
@@ -74,6 +90,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.semantics.Role
@@ -87,25 +104,57 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.tekindev.telkit.data.local.BookEntity
+import com.tekindev.telkit.domain.library.LibraryFilter
+import com.tekindev.telkit.domain.library.LibrarySort
+import com.tekindev.telkit.domain.library.ShelfFilter
 import com.tekindev.telkit.domain.model.BookFormat
 import com.tekindev.telkit.ui.components.BookCoverCard
 import com.tekindev.telkit.ui.components.BookCoverPalettes
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun LibraryScreen(
     books: List<BookEntity>,
     isImporting: Boolean,
     onAddBookClick: () -> Unit,
     onBookClick: (BookEntity) -> Unit,
-    onUpdateBookCover: (BookEntity, String, Int) -> Unit,
+    onToggleFavorite: (BookEntity) -> Unit,
+    onSetShelf: (BookEntity, String) -> Unit,
+    onUpdateBookDetails: (
+        book: BookEntity,
+        newTitle: String,
+        newAuthor: String,
+        newColorIndex: Int,
+        newCoverUri: Uri?,
+        removeCustomCover: Boolean,
+    ) -> Unit,
     onDeleteBook: (BookEntity) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+
+    var showSearchBar by remember { mutableStateOf(false) }
+    var searchQuery by remember { mutableStateOf("") }
+    var activeShelf by remember { mutableStateOf(ShelfFilter.ALL) }
+    var activeFormat by remember { mutableStateOf<BookFormat?>(null) }
+    var activeSort by remember { mutableStateOf(LibrarySort.RECENT) }
+    var showSortMenu by remember { mutableStateOf(false) }
+
     var bookForOptions by remember { mutableStateOf<BookEntity?>(null) }
     var bookToEditCover by remember { mutableStateOf<BookEntity?>(null) }
     var bookToDelete by remember { mutableStateOf<BookEntity?>(null) }
+
+    val filteredBooks = remember(books, searchQuery, activeShelf, activeFormat, activeSort) {
+        LibraryFilter.apply(
+            books = books,
+            query = searchQuery,
+            shelf = activeShelf,
+            format = activeFormat,
+            sort = activeSort,
+        )
+    }
+
+    val isFiltering = searchQuery.isNotBlank() || activeShelf != ShelfFilter.ALL || activeFormat != null
 
     Scaffold(
         modifier = modifier
@@ -121,6 +170,63 @@ fun LibraryScreen(
                         style = MaterialTheme.typography.headlineLarge,
                         modifier = Modifier.semantics { heading() },
                     )
+                },
+                actions = {
+                    if (books.isNotEmpty()) {
+                        IconButton(
+                            onClick = {
+                                showSearchBar = !showSearchBar
+                                if (!showSearchBar) searchQuery = ""
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics {
+                                    contentDescription = if (showSearchBar) {
+                                        "Aramayı kapat"
+                                    } else {
+                                        "Kütüphanede ara"
+                                    }
+                                },
+                        ) {
+                            Icon(
+                                imageVector = if (showSearchBar) Icons.Rounded.Clear else Icons.Rounded.Search,
+                                contentDescription = null,
+                            )
+                        }
+
+                        Box {
+                            IconButton(
+                                onClick = { showSortMenu = true },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .semantics { contentDescription = "Kitapları sırala" },
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Sort,
+                                    contentDescription = null,
+                                )
+                            }
+                            DropdownMenu(
+                                expanded = showSortMenu,
+                                onDismissRequest = { showSortMenu = false },
+                            ) {
+                                LibrarySort.entries.forEach { sortMode ->
+                                    DropdownMenuItem(
+                                        text = { Text(sortMode.displayName) },
+                                        trailingIcon = if (sortMode == activeSort) {
+                                            { Icon(Icons.Rounded.Check, contentDescription = null) }
+                                        } else {
+                                            null
+                                        },
+                                        onClick = {
+                                            activeSort = sortMode
+                                            showSortMenu = false
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
                 },
                 colors = TopAppBarDefaults.largeTopAppBarColors(
                     containerColor = MaterialTheme.colorScheme.background,
@@ -161,36 +267,123 @@ fun LibraryScreen(
             if (books.isEmpty()) {
                 EmptyLibraryContent()
             } else {
-                val recentBook = books.firstOrNull { it.lastOpenedAt != null }
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(2),
-                    contentPadding = PaddingValues(
-                        start = 16.dp,
-                        end = 16.dp,
-                        top = 8.dp,
-                        bottom = 96.dp,
-                    ),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                    modifier = Modifier.fillMaxSize(),
-                ) {
-                    if (recentBook != null) {
-                        item(
-                            key = "continue_reading_${recentBook.id}",
-                            span = { GridItemSpan(2) },
-                        ) {
-                            ContinueReadingCard(
-                                book = recentBook,
-                                onClick = { onBookClick(recentBook) },
+                Column(modifier = Modifier.fillMaxSize()) {
+                    AnimatedVisibility(visible = showSearchBar) {
+                        OutlinedTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            placeholder = { Text("Kitap adı veya yazar ara…") },
+                            singleLine = true,
+                            leadingIcon = {
+                                Icon(Icons.Rounded.Search, contentDescription = null)
+                            },
+                            trailingIcon = {
+                                if (searchQuery.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { searchQuery = "" },
+                                        modifier = Modifier.semantics {
+                                            contentDescription = "Aramayı temizle"
+                                        },
+                                    ) {
+                                        Icon(Icons.Rounded.Clear, contentDescription = null)
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp),
+                        )
+                    }
+
+                    // Shelves & format filter chips
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ShelfFilter.entries.forEach { shelf ->
+                            FilterChip(
+                                selected = activeShelf == shelf,
+                                onClick = { activeShelf = shelf },
+                                label = { Text(shelf.displayName) },
+                            )
+                        }
+                        BookFormat.entries.forEach { fmt ->
+                            FilterChip(
+                                selected = activeFormat == fmt,
+                                onClick = {
+                                    activeFormat = if (activeFormat == fmt) null else fmt
+                                },
+                                label = { Text(fmt.label) },
                             )
                         }
                     }
-                    items(items = books, key = { it.id }) { book ->
-                        BookGridItem(
-                            book = book,
-                            onClick = { onBookClick(book) },
-                            onOptionsClick = { bookForOptions = book },
-                        )
+
+                    if (filteredBooks.isEmpty()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(32.dp),
+                            verticalArrangement = Arrangement.Center,
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            Text(
+                                text = "Bu filtreye uyan kitap bulunamadı.",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                            )
+                            Spacer(modifier = Modifier.height(12.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    searchQuery = ""
+                                    activeShelf = ShelfFilter.ALL
+                                    activeFormat = null
+                                },
+                            ) {
+                                Text("Filtreleri Temizle")
+                            }
+                        }
+                    } else {
+                        val recentBook = if (!isFiltering) {
+                            filteredBooks.firstOrNull { it.lastOpenedAt != null }
+                        } else {
+                            null
+                        }
+
+                        LazyVerticalGrid(
+                            columns = GridCells.Fixed(2),
+                            contentPadding = PaddingValues(
+                                start = 16.dp,
+                                end = 16.dp,
+                                top = 6.dp,
+                                bottom = 96.dp,
+                            ),
+                            horizontalArrangement = Arrangement.spacedBy(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(18.dp),
+                            modifier = Modifier.fillMaxSize(),
+                        ) {
+                            if (recentBook != null) {
+                                item(
+                                    key = "continue_reading_${recentBook.id}",
+                                    span = { GridItemSpan(2) },
+                                ) {
+                                    ContinueReadingCard(
+                                        book = recentBook,
+                                        onClick = { onBookClick(recentBook) },
+                                    )
+                                }
+                            }
+                            items(items = filteredBooks, key = { it.id }) { book ->
+                                BookGridItem(
+                                    book = book,
+                                    onClick = { onBookClick(book) },
+                                    onOptionsClick = { bookForOptions = book },
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -220,6 +413,7 @@ fun LibraryScreen(
 
     // Book options dialog
     bookForOptions?.let { book ->
+        val isFinished = book.shelf == BookEntity.SHELF_FINISHED
         AlertDialog(
             onDismissRequest = { bookForOptions = null },
             title = {
@@ -239,6 +433,43 @@ fun LibraryScreen(
                     OutlinedButton(
                         onClick = {
                             bookForOptions = null
+                            onToggleFavorite(book)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = if (book.isFavorite) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(if (book.isFavorite) "Favorilerden Çıkar" else "Favorilere Ekle")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            bookForOptions = null
+                            onSetShelf(
+                                book,
+                                if (isFinished) BookEntity.SHELF_READING else BookEntity.SHELF_FINISHED,
+                            )
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(if (isFinished) "Okuyorum Rafına Taşı" else "Bittiler Rafına Taşı")
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            bookForOptions = null
                             bookToEditCover = book
                         },
                         modifier = Modifier
@@ -251,7 +482,7 @@ fun LibraryScreen(
                             modifier = Modifier.size(18.dp),
                         )
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("Kapağı ve Başlığı Düzenle")
+                        Text("Kapağı ve Bilgileri Düzenle")
                     }
                     OutlinedButton(
                         onClick = {
@@ -283,13 +514,13 @@ fun LibraryScreen(
         )
     }
 
-    // Edit cover color & title dialog
+    // Enhanced cover & metadata editor dialog
     bookToEditCover?.let { book ->
         EditCoverDialog(
             book = book,
             onDismiss = { bookToEditCover = null },
-            onSave = { newTitle, newColorIndex ->
-                onUpdateBookCover(book, newTitle, newColorIndex)
+            onSave = { newTitle, newAuthor, newColorIndex, newCoverUri, removeCustomCover ->
+                onUpdateBookDetails(book, newTitle, newAuthor, newColorIndex, newCoverUri, removeCustomCover)
                 bookToEditCover = null
             },
         )
@@ -415,6 +646,7 @@ private fun BookGridItem(
     onOptionsClick: () -> Unit,
 ) {
     val formatLabel = BookFormat.fromStorageName(book.format).label
+    val isFinished = book.shelf == BookEntity.SHELF_FINISHED
 
     Column(
         modifier = Modifier
@@ -423,17 +655,41 @@ private fun BookGridItem(
             .clickable(onClick = onClick)
             .semantics(mergeDescendants = true) {
                 contentDescription =
-                    "${book.title}, ${book.author}, $formatLabel formatında, yüzde ${book.progressPercent} okundu. Okumak için dokun."
+                    "${book.title}, ${book.author}, $formatLabel formatında, yüzde ${book.progressPercent} okundu" +
+                    (if (book.isFavorite) ", favorilerde" else "") +
+                    (if (isFinished) ", bitti" else "") +
+                    ". Okumak için dokun."
             },
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        BookCoverCard(
-            title = book.title,
-            author = book.author,
-            formatLabel = formatLabel,
-            coverPath = book.coverPath,
-            coverColorIndex = book.coverColorIndex,
-        )
+        Box {
+            BookCoverCard(
+                title = book.title,
+                author = book.author,
+                formatLabel = formatLabel,
+                coverPath = book.coverPath,
+                coverColorIndex = book.coverColorIndex,
+            )
+            if (book.isFavorite) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.62f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(8.dp)
+                        .size(26.dp),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Favorite,
+                            contentDescription = null,
+                            tint = Color(0xFFFF8A80),
+                            modifier = Modifier.size(15.dp),
+                        )
+                    }
+                }
+            }
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -489,9 +745,10 @@ private fun BookGridItem(
                     .clip(CircleShape),
             )
             Text(
-                text = "%${book.progressPercent}",
+                text = if (isFinished) "Bitti" else "%${book.progressPercent}",
                 style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = if (isFinished) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = if (isFinished) FontWeight.SemiBold else FontWeight.Normal,
             )
         }
     }
@@ -501,25 +758,96 @@ private fun BookGridItem(
 private fun EditCoverDialog(
     book: BookEntity,
     onDismiss: () -> Unit,
-    onSave: (String, Int) -> Unit,
+    onSave: (
+        newTitle: String,
+        newAuthor: String,
+        newColorIndex: Int,
+        newCoverUri: Uri?,
+        removeCustomCover: Boolean,
+    ) -> Unit,
 ) {
     var titleText by remember(book.id) { mutableStateOf(book.title) }
+    var authorText by remember(book.id) { mutableStateOf(book.author) }
     var selectedColorIndex by remember(book.id) { mutableIntStateOf(book.coverColorIndex) }
+    var pickedCoverUri by remember(book.id) { mutableStateOf<Uri?>(null) }
+    var removeCover by remember(book.id) { mutableStateOf(false) }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            pickedCoverUri = uri
+            removeCover = false
+        }
+    }
+
+    val hasImageCover = (!book.coverPath.isNullOrBlank() && !removeCover) || pickedCoverUri != null
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Kapağı ve Başlığı Düzenle") },
+        title = { Text("Kapağı ve Bilgileri Düzenle") },
         text = {
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
             ) {
+                BookCoverCard(
+                    title = titleText.ifBlank { book.title },
+                    author = authorText.ifBlank { book.author },
+                    formatLabel = BookFormat.fromStorageName(book.format).label,
+                    coverPath = if (removeCover || pickedCoverUri != null) null else book.coverPath,
+                    coverColorIndex = selectedColorIndex,
+                    modifier = Modifier.width(104.dp),
+                )
+
+                if (pickedCoverUri != null) {
+                    Text(
+                        text = "Yeni kapak görseli seçildi (kaydedince uygulanır).",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.primary,
+                        textAlign = TextAlign.Center,
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = { imagePicker.launch(arrayOf("image/*")) },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                ) {
+                    Icon(Icons.Rounded.Image, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Galeriden Kapak Seç")
+                }
+
+                if (hasImageCover) {
+                    TextButton(
+                        onClick = {
+                            pickedCoverUri = null
+                            removeCover = true
+                        },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
+                        Icon(Icons.Rounded.Restore, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Tipografik Kapağa Dön")
+                    }
+                }
+
                 OutlinedTextField(
                     value = titleText,
                     onValueChange = { titleText = it },
                     label = { Text("Kitap başlığı") },
-                    singleLine = false,
                     maxLines = 2,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+
+                OutlinedTextField(
+                    value = authorText,
+                    onValueChange = { authorText = it },
+                    label = { Text("Yazar") },
+                    singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -527,6 +855,7 @@ private fun EditCoverDialog(
                     text = "Tipografik kapak rengi",
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.fillMaxWidth(),
                 )
 
                 Row(
@@ -539,7 +868,7 @@ private fun EditCoverDialog(
                         val selected = index == selectedColorIndex
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
+                                .size(38.dp)
                                 .clip(CircleShape)
                                 .background(palette.primary)
                                 .border(
@@ -576,7 +905,9 @@ private fun EditCoverDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(titleText, selectedColorIndex) },
+                onClick = {
+                    onSave(titleText, authorText, selectedColorIndex, pickedCoverUri, removeCover)
+                },
                 enabled = titleText.isNotBlank(),
             ) {
                 Text("Kaydet")

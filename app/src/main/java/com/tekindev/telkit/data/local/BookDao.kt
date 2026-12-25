@@ -39,15 +39,25 @@ interface BookDao {
         """
         UPDATE books
         SET coverColorIndex = :coverColorIndex,
-            title = :customTitle
+            title = :customTitle,
+            author = :customAuthor,
+            coverPath = :coverPath
         WHERE id = :bookId
         """,
     )
-    suspend fun updateCoverStyle(
+    suspend fun updateBookMetadata(
         bookId: Long,
-        coverColorIndex: Int,
         customTitle: String,
+        customAuthor: String,
+        coverColorIndex: Int,
+        coverPath: String?,
     )
+
+    @Query("UPDATE books SET isFavorite = :isFavorite WHERE id = :bookId")
+    suspend fun updateFavorite(bookId: Long, isFavorite: Boolean)
+
+    @Query("UPDATE books SET shelf = :shelf WHERE id = :bookId")
+    suspend fun updateShelf(bookId: Long, shelf: String)
 
     @Delete
     suspend fun deleteBook(book: BookEntity)

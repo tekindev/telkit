@@ -48,6 +48,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Remove
+import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material.icons.rounded.ZoomIn
 import androidx.compose.material.icons.rounded.ZoomOut
@@ -156,6 +157,7 @@ fun ReaderScreen(
     var isLoading by remember(bookId) { mutableStateOf(true) }
 
     var showTocSheet by remember { mutableStateOf(false) }
+    var showSearchSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
     var showNotesSheet by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
@@ -425,6 +427,17 @@ fun ReaderScreen(
                 },
                 actions = {
                     if (!pdfOriginalMode && parsedBook != null) {
+                        IconButton(
+                            onClick = { showSearchSheet = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics { contentDescription = "Kitap içinde ara" },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Search,
+                                contentDescription = null,
+                            )
+                        }
                         IconButton(
                             onClick = {
                                 val entity = bookEntity ?: return@IconButton
@@ -738,6 +751,15 @@ fun ReaderScreen(
                     }
                 }
             },
+        )
+    }
+
+    // In-book Search Sheet
+    if (showSearchSheet && parsedBook != null) {
+        InBookSearchSheet(
+            book = parsedBook!!,
+            onJumpTo = { chIdx, blkIdx -> jumpTo(chIdx, blkIdx) },
+            onDismiss = { showSearchSheet = false },
         )
     }
 

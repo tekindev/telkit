@@ -190,9 +190,32 @@ fun TelkitApp(
                         onBookClick = { book ->
                             navController.navigate("reader/${book.id}")
                         },
-                        onUpdateBookCover = { book, newTitle, newColorIndex ->
+                        onToggleFavorite = { book ->
                             scope.launch {
-                                bookRepository.updateCover(book.id, newTitle, newColorIndex)
+                                bookRepository.toggleFavorite(book.id, !book.isFavorite)
+                            }
+                        },
+                        onSetShelf = { book, shelf ->
+                            scope.launch {
+                                bookRepository.setShelf(book.id, shelf)
+                            }
+                        },
+                        onUpdateBookDetails = { book, newTitle, newAuthor, newColorIndex, newCoverUri, removeCustomCover ->
+                            scope.launch {
+                                bookRepository.updateBookDetails(
+                                    book = book,
+                                    customTitle = newTitle,
+                                    customAuthor = newAuthor,
+                                    coverColorIndex = newColorIndex,
+                                    newCoverUri = newCoverUri,
+                                    removeCustomCover = removeCustomCover,
+                                ).onSuccess {
+                                    snackbarHostState.showSnackbar("Kitap bilgileri güncellendi.")
+                                }.onFailure { err ->
+                                    snackbarHostState.showSnackbar(
+                                        err.localizedMessage ?: "Kapak güncellenemedi.",
+                                    )
+                                }
                             }
                         },
                         onDeleteBook = { book ->

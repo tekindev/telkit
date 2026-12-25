@@ -2,6 +2,7 @@ package com.tekindev.telkit.data.repository
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
@@ -253,12 +254,87 @@ class BookRepository(private val context: Context) {
         customTitle: String,
         coverColorIndex: Int,
     ) = withContext(Dispatchers.IO) {
-        bookDao.updateCoverStyle(
+        val existing = bookDao.getBookById(bookId) ?: return@withContext
+        bookDao.updateBookMetadata(
             bookId = bookId,
+            customTitle = customTitle.trim().ifBlank { existing.title },
+            customAuthor = existing.author,
             coverColorIndex = coverColorIndex.coerceIn(0, COVER_PALETTE_COUNT - 1),
-            customTitle = customTitle.trim().ifBlank { "Adsız Kitap" },
+            coverPath = existing.coverPath,
         )
     }
+
+    suspend fun updateBookDetails(
+        book: BookEntity,
+        customTitle: String,
+        customAuthor: String,
+        coverColorIndex: Int,
+        newCoverUri: Uri?,
+        removeCustomCover: Boolean,
+    ): Result<Unit> = withContext(Dispatchers.IO) {
+        runCatching {
+            val coversDir = File(context.filesDir, "covers").apply { mkdirs() }
+            var resolvedCoverPath = book.coverPath
+
+            if (newCoverUri != null) {
+                val savedPath = saveCustomCoverImage(coversDir, newCoverUri)
+                    ?: throw IllegalStateException("Seçilen görsel okunamadı.")
+                if (!book.coverPath.isNullOrBlank() && book.coverPath != savedPath) {
+                    runCatching { File(book.coverPath).delete() }
+                }
+                resolvedCoverPath = savedPath
+            } else if (removeCustomCover) {
+                book.coverPath?.let { path -> runCatching { File(path).delete() } }
+                resolvedCoverPath = null
+            }
+
+            bookDao.updateBookMetadata(
+                bookId = book.id,
+                customTitle = customTitle.trim().ifBlank { book.title },
+                customAuthor = customAuthor.trim().ifBlank { "Bilinmeyen Yazar" },
+                coverColorIndex = coverColorIndex.coerceIn(0, COVER_PALETTE_COUNT - 1),
+                coverPath = resolvedCoverPath,
+            )
+        }
+    }
+
+    suspend fun toggleFavorite(bookId: Long, isFavorite: Boolean) = withContext(Dispatchers.IO) {
+        bookDao.updateFavorite(bookId, isFavorite)
+    }
+
+    suspend fun setShelf(bookId: Long, shelf: String) = withContext(Dispatchers.IO) {
+        bookDao.updateShelf(bookId, shelf)
+    }
+
+    private fun saveCustomCoverImage(coversDir: File, uri: Uri): String? = runCatching {
+        val rawBytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: return null
+        val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
+            ?: return null
+        val maxSide = 600
+        val scale = minOf(
+            maxSide.toFloat() / decoded.width.coerceAtLeast(1),
+            maxSide.toFloat() / decoded.height.coerceAtLeast(1),
+            1f,
+        )
+        val scaled = if (scale < 1f) {
+            Bitmap.createScaledBitmap(
+                decoded,
+                (decoded.width * scale).toInt().coerceAtLeast(1),
+                (decoded.height * scale).toInt().coerceAtLeast(1),
+                true,
+            )
+        } else {
+            decoded
+        }
+        val outFile = File(coversDir, "custom_${UUID.randomUUID()}.png")
+        FileOutputStream(outFile).use { out ->
+            scaled.compress(Bitmap.CompressFormat.PNG, 90, out)
+        }
+        if (scaled !== decoded) scaled.recycle()
+        decoded.recycle()
+        outFile.absolutePath
+    }.getOrNull()
 
     suspend fun deleteBook(book: BookEntity) = withContext(Dispatchers.IO) {
         bookDao.deleteBook(book)

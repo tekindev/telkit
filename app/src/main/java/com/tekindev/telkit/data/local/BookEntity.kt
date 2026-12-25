@@ -19,4 +19,11 @@ data class BookEntity(
     val fileSizeBytes: Long,
     val addedAt: Long,
     val lastOpenedAt: Long? = null,
-)
+    val isFavorite: Boolean = false,
+    val shelf: String = SHELF_READING,
+) {
+    companion object {
+        const val SHELF_READING = "READING"
+        const val SHELF_FINISHED = "FINISHED"
+    }
+}

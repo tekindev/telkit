@@ -1,5 +1,9 @@
 package com.tekindev.telkit.ui.reader
 
+import android.content.Intent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -24,6 +28,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -36,6 +41,9 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
 import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -71,6 +79,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
@@ -81,7 +91,10 @@ import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.tekindev.telkit.BuildConfig
+import com.tekindev.telkit.data.local.AnnotationEntity
 import com.tekindev.telkit.data.local.BookEntity
 import com.tekindev.telkit.data.preferences.ReaderFontFamily
 import com.tekindev.telkit.data.preferences.ReaderFontWeight
@@ -90,14 +103,27 @@ import com.tekindev.telkit.data.preferences.ReaderSettings
 import com.tekindev.telkit.data.preferences.ReaderTextAlign
 import com.tekindev.telkit.data.preferences.ReadingMode
 import com.tekindev.telkit.data.repository.BookRepository
+import com.tekindev.telkit.domain.export.AnnotatedBookExporter
 import com.tekindev.telkit.domain.model.BookFormat
 import com.tekindev.telkit.domain.model.ContentBlock
+import com.tekindev.telkit.domain.model.HighlightColor
 import com.tekindev.telkit.domain.model.ParsedBook
 import com.tekindev.telkit.domain.reader.BookPage
 import com.tekindev.telkit.domain.reader.BookPaginator
 import com.tekindev.telkit.ui.theme.AppThemeMode
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+import kotlin.math.abs
 import kotlin.math.roundToInt
+
+private data class BlockEditTarget(
+    val chapterIndex: Int,
+    val blockIndex: Int,
+    val text: String,
+    val existing: AnnotationEntity?,
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -109,10 +135,20 @@ fun ReaderScreen(
     onThemeModeChange: (AppThemeMode) -> Unit,
     onBackClick: () -> Unit,
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val settings by readerPreferences.settings.collectAsStateWithLifecycle(
         initialValue = ReaderSettings(),
     )
-    val scope = rememberCoroutineScope()
+    val bookmarks by remember(bookId) { repository.observeBookmarks(bookId) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+    val annotations by remember(bookId) { repository.observeAnnotations(bookId) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+
+    val isDarkSurface = themeMode == AppThemeMode.DARK || themeMode == AppThemeMode.HIGH_CONTRAST
+    val annotationMap = remember(annotations) {
+        annotations.associateBy { it.chapterIndex to it.blockIndex }
+    }
 
     var bookEntity by remember(bookId) { mutableStateOf<BookEntity?>(null) }
     var parsedBook by remember(bookId) { mutableStateOf<ParsedBook?>(null) }
@@ -121,6 +157,11 @@ fun ReaderScreen(
 
     var showTocSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
+    var showNotesSheet by remember { mutableStateOf(false) }
+    var showExportDialog by remember { mutableStateOf(false) }
+    var editTarget by remember { mutableStateOf<BlockEditTarget?>(null) }
+    var pendingSaveContent by remember { mutableStateOf<String?>(null) }
+
     var pdfOriginalMode by remember(bookId) { mutableStateOf(false) }
     var pdfZoomLevel by remember(bookId) { mutableFloatStateOf(1f) }
 
@@ -129,6 +170,62 @@ fun ReaderScreen(
     var hasRestoredPosition by remember(bookId) { mutableStateOf(false) }
 
     val isPdf = bookEntity?.let { BookFormat.fromStorageName(it.format) == BookFormat.PDF } == true
+
+    val saveDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("*/*"),
+    ) { uri ->
+        val content = pendingSaveContent ?: return@rememberLauncherForActivityResult
+        pendingSaveContent = null
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openOutputStream(uri)?.use { out ->
+                        out.write(content.toByteArray(Charsets.UTF_8))
+                    } ?: error("Dosya yazılamadı.")
+                }
+            }
+            val message = if (saved.isSuccess) {
+                "Notlu kitap kaydedildi."
+            } else {
+                saved.exceptionOrNull()?.localizedMessage ?: "Kaydetme başarısız oldu."
+            }
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    fun shareExportedFile(fileName: String, content: String, mimeType: String) {
+        scope.launch {
+            val fileResult = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+                    val file = File(dir, fileName)
+                    file.writeText(content, Charsets.UTF_8)
+                    file
+                }
+            }
+            fileResult.onSuccess { file ->
+                val uri = FileProvider.getUriForFile(
+                    context,
+                    "${BuildConfig.APPLICATION_ID}.fileprovider",
+                    file,
+                )
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = mimeType
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, bookEntity?.title ?: "Telkit")
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(shareIntent, "Notlu kitabı paylaş"))
+            }.onFailure { err ->
+                Toast.makeText(
+                    context,
+                    err.localizedMessage ?: "Paylaşım dosyası hazırlanamadı.",
+                    Toast.LENGTH_SHORT,
+                ).show()
+            }
+        }
+    }
 
     LaunchedEffect(bookId) {
         isLoading = true
@@ -178,7 +275,6 @@ fun ReaderScreen(
     )
     val scrollListState = rememberLazyListState()
 
-    // Restore exact saved position whenever book or pagination finishes loading
     LaunchedEffect(pages, hasRestoredPosition) {
         if (pages.isEmpty()) return@LaunchedEffect
         val targetPage = BookPaginator.findPageIndex(
@@ -194,7 +290,6 @@ fun ReaderScreen(
         }
     }
 
-    // Track and persist page changes in Paged mode
     LaunchedEffect(pagePagerState.currentPage, pages, hasRestoredPosition, pdfOriginalMode) {
         if (!hasRestoredPosition || pdfOriginalMode || settings.readingMode != ReadingMode.PAGED) {
             return@LaunchedEffect
@@ -213,7 +308,6 @@ fun ReaderScreen(
         )
     }
 
-    // Track and persist chapter changes in Scroll mode
     LaunchedEffect(currentChapterIndex, settings.readingMode, parsedBook, hasRestoredPosition) {
         if (!hasRestoredPosition || pdfOriginalMode || settings.readingMode != ReadingMode.SCROLL) {
             return@LaunchedEffect
@@ -239,7 +333,6 @@ fun ReaderScreen(
         pageCount = { (pdfHolder?.pageCount ?: 1).coerceAtLeast(1) },
     )
 
-    // Restore and save PDF original page progress
     LaunchedEffect(pdfHolder) {
         val holder = pdfHolder ?: return@LaunchedEffect
         if (holder.pageCount > 0) {
@@ -261,6 +354,12 @@ fun ReaderScreen(
         )
     }
 
+    val isCurrentPositionBookmarked = remember(bookmarks, currentChapterIndex, currentBlockIndex) {
+        bookmarks.any {
+            it.chapterIndex == currentChapterIndex && it.blockIndex == currentBlockIndex
+        }
+    }
+
     val activeSubtitle = when {
         pdfOriginalMode && pdfHolder != null && pdfHolder.pageCount > 0 ->
             "Orijinal PDF • Sayfa ${pdfPagerState.currentPage + 1} / ${pdfHolder.pageCount}"
@@ -272,6 +371,19 @@ fun ReaderScreen(
         parsedBook != null ->
             "Bölüm ${currentChapterIndex + 1} / ${parsedBook!!.chapters.size}"
         else -> ""
+    }
+
+    fun jumpTo(chapterIndex: Int, blockIndex: Int) {
+        val parsed = parsedBook ?: return
+        val safeChapter = chapterIndex.coerceIn(0, (parsed.chapters.size - 1).coerceAtLeast(0))
+        currentChapterIndex = safeChapter
+        currentBlockIndex = blockIndex.coerceAtLeast(0)
+        if (settings.readingMode == ReadingMode.PAGED && pages.isNotEmpty()) {
+            val target = BookPaginator.findPageIndex(pages, safeChapter, currentBlockIndex)
+            scope.launch { pagePagerState.animateScrollToPage(target) }
+        } else {
+            scope.launch { scrollListState.scrollToItem(currentBlockIndex) }
+        }
     }
 
     Scaffold(
@@ -312,6 +424,68 @@ fun ReaderScreen(
                     }
                 },
                 actions = {
+                    if (!pdfOriginalMode && parsedBook != null) {
+                        IconButton(
+                            onClick = {
+                                val entity = bookEntity ?: return@IconButton
+                                val chapterTitle = parsedBook?.chapters
+                                    ?.getOrNull(currentChapterIndex)?.title
+                                    ?: "Bölüm ${currentChapterIndex + 1}"
+                                val label = if (settings.readingMode == ReadingMode.PAGED) {
+                                    "Sayfa ${pagePagerState.currentPage + 1} — $chapterTitle"
+                                } else {
+                                    chapterTitle
+                                }
+                                scope.launch {
+                                    val added = repository.toggleBookmark(
+                                        bookId = entity.id,
+                                        chapterIndex = currentChapterIndex,
+                                        blockIndex = currentBlockIndex,
+                                        label = label,
+                                    )
+                                    Toast.makeText(
+                                        context,
+                                        if (added) "Yer imi eklendi." else "Yer imi kaldırıldı.",
+                                        Toast.LENGTH_SHORT,
+                                    ).show()
+                                }
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics {
+                                    contentDescription = if (isCurrentPositionBookmarked) {
+                                        "Yer imini kaldır"
+                                    } else {
+                                        "Yer imi ekle"
+                                    }
+                                },
+                        ) {
+                            Icon(
+                                imageVector = if (isCurrentPositionBookmarked) {
+                                    Icons.Rounded.Bookmark
+                                } else {
+                                    Icons.Rounded.BookmarkBorder
+                                },
+                                tint = if (isCurrentPositionBookmarked) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                contentDescription = null,
+                            )
+                        }
+                        IconButton(
+                            onClick = { showNotesSheet = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics { contentDescription = "Notlar ve yer imleri" },
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bookmarks,
+                                contentDescription = null,
+                            )
+                        }
+                    }
                     if (isPdf) {
                         IconButton(
                             onClick = {
@@ -492,6 +666,11 @@ fun ReaderScreen(
                             page = page,
                             totalPages = pages.size,
                             settings = settings,
+                            isDarkSurface = isDarkSurface,
+                            annotationMap = annotationMap,
+                            onAnnotateBlock = { chIdx, blkIdx, text, existing ->
+                                editTarget = BlockEditTarget(chIdx, blkIdx, text, existing)
+                            },
                         )
                     }
                 }
@@ -507,14 +686,103 @@ fun ReaderScreen(
                             verticalArrangement = Arrangement.spacedBy(settings.paragraphSpacingDp.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
-                            items(items = chapter.blocks) { block ->
-                                ReaderBlockView(block = block, settings = settings)
+                            itemsIndexed(items = chapter.blocks) { blkIdx, block ->
+                                val existing = annotationMap[chapter.index to blkIdx]
+                                ReaderBlockView(
+                                    block = block,
+                                    settings = settings,
+                                    annotation = existing,
+                                    isDarkSurface = isDarkSurface,
+                                    onTapForAnnotation = { text ->
+                                        editTarget = BlockEditTarget(chapter.index, blkIdx, text, existing)
+                                    },
+                                )
                             }
                         }
                     }
                 }
             }
         }
+    }
+
+    // Paragraph Highlight & Note Dialog
+    editTarget?.let { target ->
+        AnnotationEditorDialog(
+            paragraphText = target.text,
+            existing = target.existing,
+            onDismiss = { editTarget = null },
+            onSave = { noteText, color ->
+                val entity = bookEntity
+                editTarget = null
+                if (entity != null) {
+                    scope.launch {
+                        repository.upsertBlockAnnotation(
+                            bookId = entity.id,
+                            chapterIndex = target.chapterIndex,
+                            blockIndex = target.blockIndex,
+                            blockText = target.text,
+                            noteText = noteText,
+                            color = color,
+                            existingId = target.existing?.id,
+                        )
+                        Toast.makeText(context, "Kaydedildi.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onDelete = target.existing?.let { existingAnn ->
+                {
+                    editTarget = null
+                    scope.launch {
+                        repository.deleteAnnotation(existingAnn)
+                        Toast.makeText(context, "Vurgu silindi.", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+        )
+    }
+
+    // Notes & Bookmarks Sheet
+    if (showNotesSheet && parsedBook != null) {
+        NotesAndBookmarksSheet(
+            annotations = annotations,
+            bookmarks = bookmarks,
+            chapterTitleFor = { chIdx ->
+                parsedBook?.chapters?.getOrNull(chIdx)?.title ?: "Bölüm ${chIdx + 1}"
+            },
+            onJumpTo = { chIdx, blkIdx -> jumpTo(chIdx, blkIdx) },
+            onDeleteAnnotation = { ann -> scope.launch { repository.deleteAnnotation(ann) } },
+            onDeleteBookmark = { bm -> scope.launch { repository.deleteBookmark(bm) } },
+            onOpenExportClick = { showExportDialog = true },
+            onDismiss = { showNotesSheet = false },
+        )
+    }
+
+    // Export & Share Annotated Book Dialog
+    if (showExportDialog && parsedBook != null) {
+        val parsed = parsedBook!!
+        ExportAnnotatedBookDialog(
+            annotationCount = annotations.size,
+            bookmarkCount = bookmarks.size,
+            onShareHtml = {
+                val html = AnnotatedBookExporter.exportAsHtml(parsed, annotations, bookmarks)
+                val fileName = AnnotatedBookExporter.suggestedFileName(parsed.title, "html")
+                shareExportedFile(fileName, html, "text/html")
+            },
+            onSaveHtml = {
+                pendingSaveContent = AnnotatedBookExporter.exportAsHtml(parsed, annotations, bookmarks)
+                saveDocumentLauncher.launch(AnnotatedBookExporter.suggestedFileName(parsed.title, "html"))
+            },
+            onShareMarkdown = {
+                val md = AnnotatedBookExporter.exportAsMarkdown(parsed, annotations, bookmarks)
+                val fileName = AnnotatedBookExporter.suggestedFileName(parsed.title, "md")
+                shareExportedFile(fileName, md, "text/markdown")
+            },
+            onSaveMarkdown = {
+                pendingSaveContent = AnnotatedBookExporter.exportAsMarkdown(parsed, annotations, bookmarks)
+                saveDocumentLauncher.launch(AnnotatedBookExporter.suggestedFileName(parsed.title, "md"))
+            },
+            onDismiss = { showExportDialog = false },
+        )
     }
 
     // Table of Contents Sheet
@@ -550,12 +818,7 @@ fun ReaderScreen(
                                 .heightIn(min = 52.dp)
                                 .clickable {
                                     showTocSheet = false
-                                    currentChapterIndex = ch.index
-                                    currentBlockIndex = 0
-                                    if (settings.readingMode == ReadingMode.PAGED && pages.isNotEmpty()) {
-                                        val target = BookPaginator.findPageIndex(pages, ch.index, 0)
-                                        scope.launch { pagePagerState.animateScrollToPage(target) }
-                                    }
+                                    jumpTo(ch.index, 0)
                                 }
                                 .background(
                                     if (selected) {
@@ -624,6 +887,9 @@ private fun PagedBookLeaf(
     page: BookPage,
     totalPages: Int,
     settings: ReaderSettings,
+    isDarkSurface: Boolean,
+    annotationMap: Map<Pair<Int, Int>, AnnotationEntity>,
+    onAnnotateBlock: (chapterIndex: Int, blockIndex: Int, text: String, existing: AnnotationEntity?) -> Unit,
 ) {
     val percent = (((page.pageIndex + 1).toFloat() / totalPages.coerceAtLeast(1)) * 100f)
         .toInt()
@@ -635,7 +901,6 @@ private fun PagedBookLeaf(
             .background(MaterialTheme.colorScheme.background)
             .padding(horizontal = settings.horizontalMarginDp.dp),
     ) {
-        // Subtle editorial running header
         Text(
             text = page.chapterTitle,
             style = MaterialTheme.typography.labelMedium,
@@ -647,7 +912,6 @@ private fun PagedBookLeaf(
                 .padding(top = 12.dp, bottom = 6.dp),
         )
 
-        // Scrollable safety container so even very large fonts never clip text
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -657,11 +921,19 @@ private fun PagedBookLeaf(
             verticalArrangement = Arrangement.spacedBy(settings.paragraphSpacingDp.dp),
         ) {
             page.blocks.forEach { indexed ->
-                ReaderBlockView(block = indexed.block, settings = settings)
+                val existing = annotationMap[page.chapterIndex to indexed.blockIndex]
+                ReaderBlockView(
+                    block = indexed.block,
+                    settings = settings,
+                    annotation = existing,
+                    isDarkSurface = isDarkSurface,
+                    onTapForAnnotation = { text ->
+                        onAnnotateBlock(page.chapterIndex, indexed.blockIndex, text, existing)
+                    },
+                )
             }
         }
 
-        // Subtle book footer
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -716,7 +988,6 @@ private fun ReaderBottomBar(
         ) {
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-            // Quick page scrubber slider for books with more than 1 page/chapter
             if (safeTotal > 1) {
                 Slider(
                     value = currentIndex.toFloat(),
@@ -855,12 +1126,8 @@ private fun ReaderSettingsSheet(
                 modifier = Modifier.semantics { heading() },
             )
 
-            // Theme selector
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text(
-                    text = "Tema",
-                    style = MaterialTheme.typography.titleMedium,
-                )
+                Text(text = "Tema", style = MaterialTheme.typography.titleMedium)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -876,15 +1143,9 @@ private fun ReaderSettingsSheet(
             }
 
             if (!isPdfOriginal) {
-                // Reading Mode
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Okuma Modu",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
+                    Text(text = "Okuma Modu", style = MaterialTheme.typography.titleMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         ReadingMode.entries.forEach { mode ->
                             FilterChip(
                                 selected = mode == settings.readingMode,
@@ -895,17 +1156,13 @@ private fun ReaderSettingsSheet(
                     }
                 }
 
-                // Font Size
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text(
-                            text = "Yazı Boyutu",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
+                        Text(text = "Yazı Boyutu", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = "${settings.fontSizeSp.roundToInt()} pt",
                             style = MaterialTheme.typography.labelLarge,
@@ -944,16 +1201,12 @@ private fun ReaderSettingsSheet(
                     }
                 }
 
-                // Line Height
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            text = "Satır Aralığı",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
+                        Text(text = "Satır Aralığı", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = "%.1f×".format(settings.lineHeightMultiplier),
                             style = MaterialTheme.typography.labelLarge,
@@ -968,16 +1221,12 @@ private fun ReaderSettingsSheet(
                     )
                 }
 
-                // Paragraph Spacing
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
-                        Text(
-                            text = "Paragraf Boşluğu",
-                            style = MaterialTheme.typography.titleMedium,
-                        )
+                        Text(text = "Paragraf Boşluğu", style = MaterialTheme.typography.titleMedium)
                         Text(
                             text = "${settings.paragraphSpacingDp} dp",
                             style = MaterialTheme.typography.labelLarge,
@@ -993,12 +1242,8 @@ private fun ReaderSettingsSheet(
                     )
                 }
 
-                // Font Family
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Yazı Tipi",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
+                    Text(text = "Yazı Tipi", style = MaterialTheme.typography.titleMedium)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1013,12 +1258,8 @@ private fun ReaderSettingsSheet(
                     }
                 }
 
-                // Font Weight
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Yazı Kalınlığı",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
+                    Text(text = "Yazı Kalınlığı", style = MaterialTheme.typography.titleMedium)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1033,12 +1274,8 @@ private fun ReaderSettingsSheet(
                     }
                 }
 
-                // Text Align
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Metin Hizalama",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
+                    Text(text = "Metin Hizalama", style = MaterialTheme.typography.titleMedium)
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
@@ -1053,18 +1290,12 @@ private fun ReaderSettingsSheet(
                     }
                 }
 
-                // Horizontal Margin
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Kenar Boşluğu",
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                    val marginOptions = listOf(14 to "Dar", 22 to "Orta", 32 to "Geniş")
+                    Text(text = "Kenar Boşluğu", style = MaterialTheme.typography.titleMedium)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        marginOptions.forEach { (dp, label) ->
-                            val isSelected = kotlin.math.abs(settings.horizontalMarginDp - dp) <= 4
+                        listOf(12 to "Dar", 22 to "Orta", 34 to "Geniş").forEach { (dp, label) ->
                             FilterChip(
-                                selected = isSelected,
+                                selected = abs(settings.horizontalMarginDp - dp) <= 4,
                                 onClick = { onMarginChange(dp) },
                                 label = { Text(label) },
                             )
@@ -1080,11 +1311,19 @@ private fun ReaderSettingsSheet(
 private fun ReaderBlockView(
     block: ContentBlock,
     settings: ReaderSettings,
+    annotation: AnnotationEntity?,
+    isDarkSurface: Boolean,
+    onTapForAnnotation: (String) -> Unit,
 ) {
     val bodyFontSize = settings.fontSizeSp.sp
     val bodyLineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp
     val fontFamily = settings.fontFamily.composeFont
     val letterSpacing = settings.letterSpacingSp.sp
+
+    val highlightColor = annotation?.let { HighlightColor.fromName(it.highlightColor) }
+    val bgTint = highlightColor?.let {
+        Color(if (isDarkSurface) it.darkBgHex else it.lightBgHex)
+    }
 
     when (block) {
         is ContentBlock.Heading -> {
@@ -1108,61 +1347,122 @@ private fun ReaderBlockView(
             )
         }
         is ContentBlock.Paragraph -> {
-            Text(
-                text = block.text,
-                style = TextStyle(
-                    fontFamily = fontFamily,
-                    fontWeight = settings.fontWeight.composeWeight,
-                    fontSize = bodyFontSize,
-                    lineHeight = bodyLineHeight,
-                    letterSpacing = letterSpacing,
-                    textAlign = settings.textAlign.composeAlign,
-                    textIndent = if (settings.firstLineIndent) {
-                        TextIndent(firstLine = (settings.fontSizeSp * 1.4f).sp)
-                    } else {
-                        TextIndent.None
-                    },
-                    color = MaterialTheme.colorScheme.onBackground,
-                ),
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
-        is ContentBlock.Quote -> {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)),
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .width(4.dp)
-                            .heightIn(min = 24.dp)
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.primary),
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(8.dp))
+                    .then(
+                        if (bgTint != null) Modifier.background(bgTint) else Modifier,
                     )
-                    Text(
-                        text = block.text,
-                        style = TextStyle(
-                            fontFamily = fontFamily,
-                            fontWeight = settings.fontWeight.composeWeight,
-                            fontStyle = FontStyle.Italic,
-                            fontSize = (settings.fontSizeSp - 1f).coerceAtLeast(11f).sp,
-                            lineHeight = ((settings.fontSizeSp - 1f).coerceAtLeast(11f) * settings.lineHeightMultiplier).sp,
-                            letterSpacing = letterSpacing,
-                            textAlign = settings.textAlign.composeAlign,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        ),
-                        modifier = Modifier.weight(1f),
+                    .clickable(onClick = { onTapForAnnotation(block.text) })
+                    .padding(
+                        horizontal = if (bgTint != null) 10.dp else 0.dp,
+                        vertical = if (bgTint != null) 8.dp else 2.dp,
+                    ),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = block.text,
+                    style = TextStyle(
+                        fontFamily = fontFamily,
+                        fontWeight = settings.fontWeight.composeWeight,
+                        fontSize = bodyFontSize,
+                        lineHeight = bodyLineHeight,
+                        letterSpacing = letterSpacing,
+                        textAlign = settings.textAlign.composeAlign,
+                        textIndent = if (settings.firstLineIndent) {
+                            TextIndent(firstLine = (settings.fontSizeSp * 1.4f).sp)
+                        } else {
+                            TextIndent.None
+                        },
+                        color = MaterialTheme.colorScheme.onBackground,
+                    ),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (annotation != null && annotation.noteText.isNotBlank() && highlightColor != null) {
+                    NoteCallout(
+                        color = highlightColor,
+                        noteText = annotation.noteText,
                     )
                 }
             }
         }
+        is ContentBlock.Quote -> {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = { onTapForAnnotation(block.text) }),
+                    shape = RoundedCornerShape(10.dp),
+                    color = bgTint ?: MaterialTheme.colorScheme.surfaceContainerLow,
+                    border = BorderStroke(
+                        1.dp,
+                        highlightColor?.let { Color(it.accentHex).copy(alpha = 0.55f) }
+                            ?: MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f),
+                    ),
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(4.dp)
+                                .heightIn(min = 24.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    highlightColor?.let { Color(it.accentHex) }
+                                        ?: MaterialTheme.colorScheme.primary,
+                                ),
+                        )
+                        Text(
+                            text = block.text,
+                            style = TextStyle(
+                                fontFamily = fontFamily,
+                                fontWeight = settings.fontWeight.composeWeight,
+                                fontStyle = FontStyle.Italic,
+                                fontSize = (settings.fontSizeSp - 1f).coerceAtLeast(11f).sp,
+                                lineHeight = ((settings.fontSizeSp - 1f).coerceAtLeast(11f) * settings.lineHeightMultiplier).sp,
+                                letterSpacing = letterSpacing,
+                                textAlign = settings.textAlign.composeAlign,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                if (annotation != null && annotation.noteText.isNotBlank() && highlightColor != null) {
+                    NoteCallout(
+                        color = highlightColor,
+                        noteText = annotation.noteText,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NoteCallout(
+    color: HighlightColor,
+    noteText: String,
+) {
+    Surface(
+        shape = RoundedCornerShape(8.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+        border = BorderStroke(1.dp, Color(color.accentHex).copy(alpha = 0.5f)),
+    ) {
+        Text(
+            text = "Not (${color.displayName}): $noteText",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+        )
     }
 }

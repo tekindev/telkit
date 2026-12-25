@@ -16,6 +16,8 @@ import androidx.room.RoomDatabase
 )
 abstract class TelkitDatabase : RoomDatabase() {
     abstract fun bookDao(): BookDao
+    abstract fun bookmarkDao(): BookmarkDao
+    abstract fun annotationDao(): AnnotationDao
 
     companion object {
         @Volatile

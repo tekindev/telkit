@@ -7,10 +7,13 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import com.tekindev.telkit.data.local.AnnotationEntity
 import com.tekindev.telkit.data.local.BookEntity
+import com.tekindev.telkit.data.local.BookmarkEntity
 import com.tekindev.telkit.data.local.TelkitDatabase
 import com.tekindev.telkit.data.parser.BookParserFactory
 import com.tekindev.telkit.domain.model.BookFormat
+import com.tekindev.telkit.domain.model.HighlightColor
 import com.tekindev.telkit.domain.model.ParsedBook
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -22,9 +25,94 @@ import java.util.zip.ZipFile
 import kotlin.math.abs
 
 class BookRepository(private val context: Context) {
-    private val bookDao = TelkitDatabase.getInstance(context).bookDao()
+    private val database = TelkitDatabase.getInstance(context)
+    private val bookDao = database.bookDao()
+    private val bookmarkDao = database.bookmarkDao()
+    private val annotationDao = database.annotationDao()
 
     fun observeBooks(): Flow<List<BookEntity>> = bookDao.observeAllBooks()
+
+    fun observeBookmarks(bookId: Long): Flow<List<BookmarkEntity>> =
+        bookmarkDao.observeBookmarks(bookId)
+
+    fun observeAnnotations(bookId: Long): Flow<List<AnnotationEntity>> =
+        annotationDao.observeAnnotations(bookId)
+
+    suspend fun toggleBookmark(
+        bookId: Long,
+        chapterIndex: Int,
+        blockIndex: Int,
+        label: String,
+    ): Boolean = withContext(Dispatchers.IO) {
+        val existing = bookmarkDao.getBookmarksOnce(bookId).firstOrNull {
+            it.chapterIndex == chapterIndex && it.blockIndex == blockIndex
+        }
+        if (existing != null) {
+            bookmarkDao.deleteBookmark(existing)
+            false
+        } else {
+            bookmarkDao.insertBookmark(
+                BookmarkEntity(
+                    bookId = bookId,
+                    chapterIndex = chapterIndex,
+                    blockIndex = blockIndex,
+                    label = label.trim().ifBlank { "Bölüm ${chapterIndex + 1}" },
+                    createdAt = System.currentTimeMillis(),
+                ),
+            )
+            true
+        }
+    }
+
+    suspend fun deleteBookmark(bookmark: BookmarkEntity) = withContext(Dispatchers.IO) {
+        bookmarkDao.deleteBookmark(bookmark)
+    }
+
+    suspend fun upsertBlockAnnotation(
+        bookId: Long,
+        chapterIndex: Int,
+        blockIndex: Int,
+        blockText: String,
+        noteText: String,
+        color: HighlightColor,
+        existingId: Long? = null,
+    ) = withContext(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (existingId != null && existingId > 0L) {
+            annotationDao.updateAnnotation(
+                AnnotationEntity(
+                    id = existingId,
+                    bookId = bookId,
+                    chapterIndex = chapterIndex,
+                    blockIndex = blockIndex,
+                    startOffset = 0,
+                    endOffset = blockText.length,
+                    selectedText = blockText,
+                    noteText = noteText.trim(),
+                    highlightColor = color.name,
+                    createdAt = now,
+                ),
+            )
+        } else {
+            annotationDao.insertAnnotation(
+                AnnotationEntity(
+                    bookId = bookId,
+                    chapterIndex = chapterIndex,
+                    blockIndex = blockIndex,
+                    startOffset = 0,
+                    endOffset = blockText.length,
+                    selectedText = blockText,
+                    noteText = noteText.trim(),
+                    highlightColor = color.name,
+                    createdAt = now,
+                ),
+            )
+        }
+    }
+
+    suspend fun deleteAnnotation(annotation: AnnotationEntity) = withContext(Dispatchers.IO) {
+        annotationDao.deleteAnnotation(annotation)
+    }
 
     suspend fun getBookById(id: Long): BookEntity? = withContext(Dispatchers.IO) {
         bookDao.getBookById(id)

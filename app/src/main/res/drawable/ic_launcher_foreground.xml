@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Left open page -->
+    <path
+        android:fillColor="#FBF7F0"
+        android:pathData="M54,37 C46,32 36,31 28,33 C26.3,33.4 25,34.9 25,36.7 L25,70.5 C25,72.4 26.7,73.9 28.6,73.5 C36.5,72 45.8,73.2 54,77.5 Z" />
+    <!-- Right open page -->
+    <path
+        android:fillColor="#F2E8D8"
+        android:pathData="M54,37 C62,32 72,31 80,33 C81.7,33.4 83,34.9 83,36.7 L83,70.5 C83,72.4 81.3,73.9 79.4,73.5 C71.5,72 62.2,73.2 54,77.5 Z" />
+    <!-- Spine shadow -->
+    <path
+        android:strokeColor="#C9B8A3"
+        android:strokeWidth="1.6"
+        android:pathData="M54,37 L54,77.5" />
+    <!-- Bookmark ribbon -->
+    <path
+        android:fillColor="#E3A857"
+        android:pathData="M67,32 L73,32 L73,53 L70,50 L67,53 Z" />
+    <!-- Subtle text lines on left page -->
+    <path
+        android:strokeColor="#D5C4B0"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:pathData="M32,44 L47,44 M32,51 L47,51 M32,58 L44,58 M32,65 L41,65" />
+</vector>

@@ -68,6 +68,7 @@ fun TypographySettingsScreen(
     onFontWeightChange: (ReaderFontWeight) -> Unit,
     onTextAlignChange: (ReaderTextAlign) -> Unit,
     onFirstLineIndentChange: (Boolean) -> Unit,
+    onKeepScreenOnChange: (Boolean) -> Unit,
     onReadingModeChange: (ReadingMode) -> Unit,
     onResetClick: () -> Unit,
     onBackClick: () -> Unit,
@@ -255,6 +256,31 @@ fun TypographySettingsScreen(
                     Switch(
                         checked = settings.firstLineIndent,
                         onCheckedChange = onFirstLineIndentChange,
+                    )
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Okurken Ekranı Açık Tut",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            text = "Kitap açıkken ekranın kendiliğinden kapanmasını engeller.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Switch(
+                        checked = settings.keepScreenOn,
+                        onCheckedChange = onKeepScreenOnChange,
                     )
                 }
 

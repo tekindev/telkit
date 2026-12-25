@@ -37,6 +37,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -280,15 +283,21 @@ fun TtsSettingsScreen(
 
             // Sleep Timer default card
             TtsSectionCard(title = "Varsayılan Uyku Zamanlayıcısı") {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    SleepTimerOption.entries.forEach { option ->
-                        FilterChip(
+                val options = SleepTimerOption.entries
+                SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                    options.forEachIndexed { index, option ->
+                        SegmentedButton(
                             selected = option == settings.defaultSleepTimer,
                             onClick = { onDefaultTimerChange(option) },
-                            label = { Text(option.displayName) },
+                            shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
+                            icon = {},
+                            label = {
+                                Text(
+                                    text = option.displayName,
+                                    maxLines = 1,
+                                    style = MaterialTheme.typography.labelMedium,
+                                )
+                            },
                         )
                     }
                 }

@@ -8,6 +8,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
+import com.tekindev.telkit.data.cache.ParsedBookCache
 import com.tekindev.telkit.data.local.AnnotationEntity
 import com.tekindev.telkit.data.local.BookEntity
 import com.tekindev.telkit.data.local.BookmarkEntity
@@ -179,7 +180,12 @@ class BookRepository(private val context: Context) {
                     tempFile.delete()
                 }
 
-                val fallbackTitle = displayName.substringBeforeLast('.').ifBlank { "Adsız Kitap" }
+                val fallbackTitle = displayName
+                    .substringBeforeLast('.')
+                    .replace('_', ' ')
+                    .replace(Regex("\\s+"), " ")
+                    .trim()
+                    .ifBlank { "Adsız Kitap" }
                 val parsed = try {
                     BookParserFactory.forFormat(format).parse(targetFile, fallbackTitle)
                 } catch (e: Exception) {
@@ -205,6 +211,7 @@ class BookRepository(private val context: Context) {
                     addedAt = System.currentTimeMillis(),
                 )
                 val id = bookDao.insertBook(entity)
+                ParsedBookCache.save(context.filesDir, id, parsed)
                 entity.copy(id = id)
             } finally {
                 if (tempFile.exists()) tempFile.delete()
@@ -252,12 +259,15 @@ class BookRepository(private val context: Context) {
 
     suspend fun loadParsedBook(book: BookEntity): Result<ParsedBook> = withContext(Dispatchers.IO) {
         runCatching {
+            ParsedBookCache.load(context.filesDir, book.id)?.let { return@runCatching it }
             val file = File(book.filePath)
             if (!file.exists()) {
                 throw IllegalStateException("Kitap dosyası cihazda bulunamadı.")
             }
             val format = BookFormat.fromStorageName(book.format)
-            BookParserFactory.forFormat(format).parse(file, book.title)
+            val parsed = BookParserFactory.forFormat(format).parse(file, book.title)
+            ParsedBookCache.save(context.filesDir, book.id, parsed)
+            parsed
         }
     }
 
@@ -370,6 +380,7 @@ class BookRepository(private val context: Context) {
 
     suspend fun deleteBook(book: BookEntity) = withContext(Dispatchers.IO) {
         bookDao.deleteBook(book)
+        ParsedBookCache.delete(context.filesDir, book.id)
         runCatching { File(book.filePath).delete() }
         book.coverPath?.let { path -> runCatching { File(path).delete() } }
     }

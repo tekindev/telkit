@@ -89,6 +89,7 @@ data class ReaderSettings(
     val fontWeight: ReaderFontWeight = ReaderFontWeight.NORMAL,
     val textAlign: ReaderTextAlign = ReaderTextAlign.START,
     val firstLineIndent: Boolean = false,
+    val keepScreenOn: Boolean = false,
     val readingMode: ReadingMode = ReadingMode.PAGED,
 )
 
@@ -108,6 +109,7 @@ class ReaderPreferences(private val context: Context) {
             fontWeight = ReaderFontWeight.fromName(prefs[KEY_FONT_WEIGHT]),
             textAlign = ReaderTextAlign.fromName(prefs[KEY_TEXT_ALIGN]),
             firstLineIndent = prefs[KEY_FIRST_LINE_INDENT] ?: false,
+            keepScreenOn = prefs[KEY_KEEP_SCREEN_ON] ?: false,
             readingMode = ReadingMode.fromName(prefs[KEY_READING_MODE]),
         )
     }
@@ -166,6 +168,12 @@ class ReaderPreferences(private val context: Context) {
         }
     }
 
+    suspend fun setKeepScreenOn(enabled: Boolean) {
+        context.readerDataStore.edit { prefs ->
+            prefs[KEY_KEEP_SCREEN_ON] = enabled
+        }
+    }
+
     suspend fun setReadingMode(mode: ReadingMode) {
         context.readerDataStore.edit { prefs ->
             prefs[KEY_READING_MODE] = mode.name
@@ -199,6 +207,7 @@ class ReaderPreferences(private val context: Context) {
         private val KEY_FONT_WEIGHT = stringPreferencesKey("font_weight")
         private val KEY_TEXT_ALIGN = stringPreferencesKey("text_align")
         private val KEY_FIRST_LINE_INDENT = booleanPreferencesKey("first_line_indent")
+        private val KEY_KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         private val KEY_READING_MODE = stringPreferencesKey("reading_mode")
     }
 }

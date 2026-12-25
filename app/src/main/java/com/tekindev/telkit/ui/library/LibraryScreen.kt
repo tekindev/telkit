@@ -590,6 +590,7 @@ private fun ContinueReadingCard(
                 coverPath = book.coverPath,
                 coverColorIndex = book.coverColorIndex,
                 modifier = Modifier.width(68.dp),
+                showFormatBadge = false,
             )
             Column(
                 modifier = Modifier.weight(1f),

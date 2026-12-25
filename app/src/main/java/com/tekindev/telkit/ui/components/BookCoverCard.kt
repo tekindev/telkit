@@ -98,6 +98,7 @@ fun BookCoverCard(
     coverPath: String?,
     coverColorIndex: Int,
     modifier: Modifier = Modifier,
+    showFormatBadge: Boolean = true,
 ) {
     val coverBitmap = remember(coverPath) {
         if (coverPath.isNullOrBlank()) {
@@ -130,14 +131,16 @@ fun BookCoverCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
-                FormatBadge(
-                    label = formatLabel,
-                    containerColor = Color.Black.copy(alpha = 0.62f),
-                    contentColor = Color.White,
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(8.dp),
-                )
+                if (showFormatBadge) {
+                    FormatBadge(
+                        label = formatLabel,
+                        containerColor = Color.Black.copy(alpha = 0.62f),
+                        contentColor = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp),
+                    )
+                }
             }
         } else {
             // Editorial typographic cover

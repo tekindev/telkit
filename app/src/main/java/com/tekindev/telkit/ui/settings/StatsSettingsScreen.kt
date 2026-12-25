@@ -293,12 +293,12 @@ private fun WeeklyBarChart(points: List<DailyReadingPoint>) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(140.dp),
+            .height(104.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.Bottom,
     ) {
         points.forEach { point ->
-            val heightFraction = (point.minutes.toFloat() / maxMinutes.toFloat()).coerceIn(0.06f, 1f)
+            val heightFraction = (point.minutes.toFloat() / maxMinutes.toFloat()).coerceIn(0.1f, 1f)
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -316,8 +316,7 @@ private fun WeeklyBarChart(points: List<DailyReadingPoint>) {
                 Spacer(modifier = Modifier.height(4.dp))
                 Box(
                     modifier = Modifier
-                        .height((88f * heightFraction).dp)
-                        .size(width = 22.dp, height = (88f * heightFraction).dp)
+                        .size(width = 22.dp, height = (58f * heightFraction).dp)
                         .clip(RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 3.dp, bottomEnd = 3.dp))
                         .background(
                             if (point.minutes > 0) {

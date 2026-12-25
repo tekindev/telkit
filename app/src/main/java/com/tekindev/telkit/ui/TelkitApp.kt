@@ -277,6 +277,7 @@ fun TelkitApp(
                         onFontWeightChange = { w -> scope.launch { readerPreferences.setFontWeight(w) } },
                         onTextAlignChange = { a -> scope.launch { readerPreferences.setTextAlign(a) } },
                         onFirstLineIndentChange = { v -> scope.launch { readerPreferences.setFirstLineIndent(v) } },
+                        onKeepScreenOnChange = { v -> scope.launch { readerPreferences.setKeepScreenOn(v) } },
                         onReadingModeChange = { m -> scope.launch { readerPreferences.setReadingMode(m) } },
                         onResetClick = { scope.launch { readerPreferences.resetToDefaults() } },
                         onBackClick = { navController.popBackStack() },

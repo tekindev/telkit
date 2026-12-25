@@ -1,15 +1,25 @@
 package com.tekindev.telkit.ui.reader
 
+import android.Manifest
+import android.app.Activity
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
+import android.view.WindowManager
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,6 +35,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -47,6 +58,8 @@ import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.FullscreenExit
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -71,6 +84,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -85,7 +99,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,6 +115,7 @@ import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tekindev.telkit.BuildConfig
@@ -117,7 +131,7 @@ import com.tekindev.telkit.data.preferences.SleepTimerOption
 import com.tekindev.telkit.data.preferences.TtsPreferences
 import com.tekindev.telkit.data.preferences.TtsSettings
 import com.tekindev.telkit.data.repository.BookRepository
-import com.tekindev.telkit.data.tts.TelkitTtsController
+import com.tekindev.telkit.data.tts.TtsPlaybackHub
 import com.tekindev.telkit.domain.export.AnnotatedBookExporter
 import com.tekindev.telkit.domain.model.BookFormat
 import com.tekindev.telkit.domain.model.ContentBlock
@@ -161,6 +175,7 @@ fun ReaderScreen(
     val ttsSettings by ttsPreferences.settings.collectAsStateWithLifecycle(
         initialValue = TtsSettings(),
     )
+    val ttsPlayback by TtsPlaybackHub.state.collectAsStateWithLifecycle()
     val bookmarks by remember(bookId) { repository.observeBookmarks(bookId) }
         .collectAsStateWithLifecycle(initialValue = emptyList())
     val annotations by remember(bookId) { repository.observeAnnotations(bookId) }
@@ -176,6 +191,7 @@ fun ReaderScreen(
     var errorMessage by remember(bookId) { mutableStateOf<String?>(null) }
     var isLoading by remember(bookId) { mutableStateOf(true) }
 
+    var isFocusMode by remember(bookId) { mutableStateOf(false) }
     var showTocSheet by remember { mutableStateOf(false) }
     var showSearchSheet by remember { mutableStateOf(false) }
     var showSettingsSheet by remember { mutableStateOf(false) }
@@ -192,21 +208,30 @@ fun ReaderScreen(
     var currentBlockIndex by remember(bookId) { mutableIntStateOf(0) }
     var hasRestoredPosition by remember(bookId) { mutableStateOf(false) }
 
-    // Offline TTS state
-    var isTtsActive by remember(bookId) { mutableStateOf(false) }
-    var isTtsPaused by remember(bookId) { mutableStateOf(false) }
-    var isTtsReady by remember(bookId) { mutableStateOf(false) }
-    var ttsChapterIndex by remember(bookId) { mutableIntStateOf(0) }
-    var ttsBlockIndex by remember(bookId) { mutableIntStateOf(0) }
-    var activeTimerOption by remember(bookId) { mutableStateOf(SleepTimerOption.OFF) }
-    var remainingTimerSeconds by remember(bookId) { mutableIntStateOf(0) }
-
-    val latestParsedBook by rememberUpdatedState(parsedBook)
-    val latestTtsSettings by rememberUpdatedState(ttsSettings)
-    val latestIsTtsActive by rememberUpdatedState(isTtsActive)
-    val latestIsTtsPaused by rememberUpdatedState(isTtsPaused)
+    val isTtsActiveForThisBook = ttsPlayback.isActive && ttsPlayback.bookId == bookId
+    val activeTtsLocation = if (isTtsActiveForThisBook) {
+        ttsPlayback.chapterIndex to ttsPlayback.blockIndex
+    } else {
+        null
+    }
 
     val isPdf = bookEntity?.let { BookFormat.fromStorageName(it.format) == BookFormat.PDF } == true
+    val displayTitle = remember(bookEntity?.title) {
+        bookEntity?.title?.replace('_', ' ')?.replace(Regex("\\s+"), " ")?.trim().orEmpty()
+    }
+
+    // Keep screen on while reading if enabled
+    DisposableEffect(settings.keepScreenOn) {
+        val window = (context as? Activity)?.window
+        if (settings.keepScreenOn) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+    }
 
     // Record real reading duration every 15 seconds while the reader is open
     LaunchedEffect(bookEntity?.id) {
@@ -217,67 +242,47 @@ fun ReaderScreen(
         }
     }
 
-    // Countdown sleep timer for TTS
-    LaunchedEffect(isTtsActive, isTtsPaused, activeTimerOption) {
-        if (!isTtsActive || isTtsPaused || activeTimerOption == SleepTimerOption.OFF) {
-            return@LaunchedEffect
-        }
-        if (remainingTimerSeconds <= 0) {
-            remainingTimerSeconds = activeTimerOption.minutes * 60
-        }
-        while (remainingTimerSeconds > 0 && isTtsActive && !isTtsPaused) {
-            delay(1_000L)
-            remainingTimerSeconds--
-        }
-        if (remainingTimerSeconds <= 0 && activeTimerOption != SleepTimerOption.OFF && isTtsActive) {
-            isTtsActive = false
-            isTtsPaused = false
-            activeTimerOption = SleepTimerOption.OFF
-            Toast.makeText(context, "Uyku zamanlayıcısı doldu, sesli okuma durduruldu.", Toast.LENGTH_SHORT).show()
+    // Surface TTS service errors if any
+    LaunchedEffect(ttsPlayback.errorMessage) {
+        ttsPlayback.errorMessage?.let { msg ->
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
         }
     }
 
-    val speakAtLocationRef = remember { mutableStateOf<(Int, Int) -> Unit>({ _, _ -> }) }
-    val ttsController = remember(context) {
-        TelkitTtsController(
+    fun launchTtsService() {
+        val parsed = parsedBook ?: return
+        val entity = bookEntity ?: return
+        if (pdfOriginalMode) pdfOriginalMode = false
+        TtsPlaybackHub.start(
             context = context,
-            onReadyChanged = { ready -> isTtsReady = ready },
-            onBlockFinished = { utteranceId ->
-                if (!latestIsTtsActive || latestIsTtsPaused || !utteranceId.startsWith("blk_")) {
-                    return@TelkitTtsController
-                }
-                val parsed = latestParsedBook ?: return@TelkitTtsController
-                val parts = utteranceId.removePrefix("blk_").split("_")
-                val chIdx = parts.getOrNull(0)?.toIntOrNull() ?: return@TelkitTtsController
-                val blkIdx = parts.getOrNull(1)?.toIntOrNull() ?: return@TelkitTtsController
-
-                val currentChapter = parsed.chapters.getOrNull(chIdx)
-                if (currentChapter != null && blkIdx + 1 < currentChapter.blocks.size) {
-                    speakAtLocationRef.value(chIdx, blkIdx + 1)
-                } else if (chIdx + 1 < parsed.chapters.size) {
-                    speakAtLocationRef.value(chIdx + 1, 0)
-                } else {
-                    isTtsActive = false
-                    isTtsPaused = false
-                    Toast.makeText(context, "Kitabın sonuna ulaşıldı.", Toast.LENGTH_SHORT).show()
-                }
-            },
-            onError = { err ->
-                isTtsActive = false
-                isTtsPaused = false
-                Toast.makeText(context, err, Toast.LENGTH_SHORT).show()
-            },
+            bookId = entity.id,
+            bookTitle = displayTitle.ifBlank { entity.title },
+            book = parsed,
+            startChapter = currentChapterIndex,
+            startBlock = currentBlockIndex,
+            settings = ttsSettings,
         )
     }
 
-    DisposableEffect(ttsController) {
-        onDispose { ttsController.shutdown() }
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { _ ->
+        // Start playback regardless — foreground service still runs cleanly
+        launchTtsService()
     }
 
-    LaunchedEffect(isTtsActive, isTtsPaused) {
-        if (!isTtsActive || isTtsPaused) {
-            ttsController.stop()
+    fun startTtsFromCurrent() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS,
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                return
+            }
         }
+        launchTtsService()
     }
 
     val saveDocumentLauncher = rememberLauncherForActivityResult(
@@ -322,7 +327,7 @@ fun ReaderScreen(
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                     type = mimeType
                     putExtra(Intent.EXTRA_STREAM, uri)
-                    putExtra(Intent.EXTRA_SUBJECT, bookEntity?.title ?: "Telkit")
+                    putExtra(Intent.EXTRA_SUBJECT, displayTitle.ifBlank { "Telkit" })
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 context.startActivity(Intent.createChooser(shareIntent, "Notlu kitabı paylaş"))
@@ -397,53 +402,17 @@ fun ReaderScreen(
         }
     }
 
-    val speakAtLocation: (Int, Int) -> Unit = { chIdx, blkIdx ->
-        val parsed = latestParsedBook
-        val block = parsed?.chapters?.getOrNull(chIdx)?.blocks?.getOrNull(blkIdx)
-        val text = when (block) {
-            is ContentBlock.Heading -> block.text
-            is ContentBlock.Paragraph -> block.text
-            is ContentBlock.Quote -> block.text
-            null -> ""
-        }
-        if (text.isNotBlank()) {
-            ttsChapterIndex = chIdx
-            ttsBlockIndex = blkIdx
-            jumpTo(chIdx, blkIdx)
-            val ok = ttsController.speak(
-                text = text,
-                settings = latestTtsSettings,
-                utteranceId = "blk_${chIdx}_${blkIdx}",
-            )
-            if (!ok) {
-                isTtsActive = false
-                isTtsPaused = false
-                Toast.makeText(context, "Sesli okuma başlatılamadı.", Toast.LENGTH_SHORT).show()
+    // Sync visible page/scroll position with background TTS progress
+    LaunchedEffect(ttsPlayback.chapterIndex, ttsPlayback.blockIndex, isTtsActiveForThisBook, pages) {
+        if (!isTtsActiveForThisBook || !hasRestoredPosition) return@LaunchedEffect
+        currentChapterIndex = ttsPlayback.chapterIndex
+        currentBlockIndex = ttsPlayback.blockIndex
+        if (settings.readingMode == ReadingMode.PAGED && pages.isNotEmpty()) {
+            val target = BookPaginator.findPageIndex(pages, ttsPlayback.chapterIndex, ttsPlayback.blockIndex)
+            if (pagePagerState.currentPage != target) {
+                pagePagerState.animateScrollToPage(target)
             }
         }
-    }
-    speakAtLocationRef.value = speakAtLocation
-
-    fun startTtsFromCurrent() {
-        if (!isTtsReady) {
-            Toast.makeText(context, "Ses motoru hazırlanıyor, lütfen tekrar dene.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (pdfOriginalMode) pdfOriginalMode = false
-        isTtsActive = true
-        isTtsPaused = false
-        if (activeTimerOption == SleepTimerOption.OFF && ttsSettings.defaultSleepTimer != SleepTimerOption.OFF) {
-            activeTimerOption = ttsSettings.defaultSleepTimer
-            remainingTimerSeconds = activeTimerOption.minutes * 60
-        }
-        speakAtLocation(currentChapterIndex, currentBlockIndex)
-    }
-
-    fun stopTts() {
-        isTtsActive = false
-        isTtsPaused = false
-        remainingTimerSeconds = 0
-        ttsController.stop()
     }
 
     LaunchedEffect(pages, hasRestoredPosition) {
@@ -456,7 +425,7 @@ fun ReaderScreen(
         if (!hasRestoredPosition) {
             pagePagerState.scrollToPage(targetPage)
             hasRestoredPosition = true
-        } else if (pagePagerState.currentPage != targetPage && !isTtsActive) {
+        } else if (pagePagerState.currentPage != targetPage && !isTtsActiveForThisBook) {
             pagePagerState.scrollToPage(targetPage)
         }
     }
@@ -469,7 +438,7 @@ fun ReaderScreen(
         val entity = bookEntity ?: return@LaunchedEffect
         val parsed = parsedBook ?: return@LaunchedEffect
         val firstBlockIdx = activePage.blocks.firstOrNull()?.blockIndex ?: 0
-        if (!isTtsActive) {
+        if (!isTtsActiveForThisBook) {
             currentChapterIndex = activePage.chapterIndex
             currentBlockIndex = firstBlockIdx
         }
@@ -482,7 +451,7 @@ fun ReaderScreen(
     }
 
     LaunchedEffect(currentChapterIndex, settings.readingMode, parsedBook, hasRestoredPosition) {
-        if (!hasRestoredPosition || pdfOriginalMode || settings.readingMode != ReadingMode.SCROLL || isTtsActive) {
+        if (!hasRestoredPosition || pdfOriginalMode || settings.readingMode != ReadingMode.SCROLL || isTtsActiveForThisBook) {
             return@LaunchedEffect
         }
         val entity = bookEntity ?: return@LaunchedEffect
@@ -553,232 +522,359 @@ fun ReaderScreen(
         else -> ""
     }
 
-    val activeTtsLocation = if (isTtsActive) ttsChapterIndex to ttsBlockIndex else null
-
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
-        topBar = {
-            TopAppBar(
-                title = {
-                    Column {
-                        Text(
-                            text = bookEntity?.title ?: "Okuyucu",
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.semantics { heading() },
-                        )
-                        if (activeSubtitle.isNotBlank()) {
+    ) { _ ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background),
+        ) {
+            // Main reader content (always fills cleanly, respects status/nav bars softly)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(
+                        top = if (!isFocusMode) 64.dp else 0.dp,
+                        bottom = if (!isFocusMode && !isLoading && parsedBook != null) {
+                            if (isTtsActiveForThisBook) 144.dp else 90.dp
+                        } else {
+                            0.dp
+                        },
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { isFocusMode = !isFocusMode },
+                    ),
+            ) {
+                when {
+                    isLoading -> {
+                        Column(
+                            modifier = Modifier.align(Alignment.Center),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                        ) {
+                            CircularProgressIndicator()
                             Text(
-                                text = activeSubtitle,
-                                style = MaterialTheme.typography.labelMedium,
+                                text = "Kitap hazırlanıyor…",
+                                style = MaterialTheme.typography.bodyLarge,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = {
-                            stopTts()
-                            onBackClick()
-                        },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .semantics { contentDescription = "Kütüphaneye dön" },
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = null,
+                    errorMessage != null -> {
+                        Text(
+                            text = errorMessage ?: "Bir hata oluştu.",
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .padding(24.dp),
                         )
                     }
-                },
-                actions = {
-                    // Subtle, compact TTS icon as requested
-                    if (!pdfOriginalMode && parsedBook != null) {
+                    pdfOriginalMode && pdfHolder != null -> {
+                        PdfOriginalPager(
+                            holder = pdfHolder,
+                            pagerState = pdfPagerState,
+                            themeMode = themeMode,
+                            zoomLevel = pdfZoomLevel,
+                            onZoomChange = { pdfZoomLevel = it },
+                        )
+                    }
+                    settings.readingMode == ReadingMode.PAGED && pages.isNotEmpty() -> {
+                        HorizontalPager(
+                            state = pagePagerState,
+                            modifier = Modifier.fillMaxSize(),
+                        ) { pageIdx ->
+                            val page = pages[pageIdx]
+                            PagedBookLeaf(
+                                page = page,
+                                totalPages = pages.size,
+                                settings = settings,
+                                isDarkSurface = isDarkSurface,
+                                annotationMap = annotationMap,
+                                activeTtsLocation = activeTtsLocation,
+                                onToggleFocusMode = { isFocusMode = !isFocusMode },
+                                onAnnotateBlock = { chIdx, blkIdx, text, existing ->
+                                    editTarget = BlockEditTarget(chIdx, blkIdx, text, existing)
+                                },
+                            )
+                        }
+                    }
+                    parsedBook != null -> {
+                        val chapter = parsedBook!!.chapters.getOrNull(currentChapterIndex)
+                        if (chapter != null) {
+                            LazyColumn(
+                                state = scrollListState,
+                                contentPadding = PaddingValues(
+                                    horizontal = settings.horizontalMarginDp.dp,
+                                    vertical = 22.dp,
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(settings.paragraphSpacingDp.dp),
+                                modifier = Modifier.fillMaxSize(),
+                            ) {
+                                itemsIndexed(items = chapter.blocks) { blkIdx, block ->
+                                    val existing = annotationMap[chapter.index to blkIdx]
+                                    val isSpoken = activeTtsLocation == (chapter.index to blkIdx)
+                                    ReaderBlockView(
+                                        block = block,
+                                        settings = settings,
+                                        annotation = existing,
+                                        isDarkSurface = isDarkSurface,
+                                        isCurrentlySpoken = isSpoken,
+                                        onTapSurface = { isFocusMode = !isFocusMode },
+                                        onLongPressForAnnotation = { text ->
+                                            editTarget = BlockEditTarget(chapter.index, blkIdx, text, existing)
+                                        },
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Animated Top App Bar (glides away in Focus Mode)
+            AnimatedVisibility(
+                visible = !isFocusMode,
+                enter = slideInVertically { -it } + fadeIn(),
+                exit = slideOutVertically { -it } + fadeOut(),
+                modifier = Modifier.align(Alignment.TopCenter),
+            ) {
+                TopAppBar(
+                    title = {
+                        Column {
+                            Text(
+                                text = displayTitle.ifBlank { "Okuyucu" },
+                                style = MaterialTheme.typography.titleMedium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.semantics { heading() },
+                            )
+                            if (activeSubtitle.isNotBlank()) {
+                                Text(
+                                    text = activeSubtitle,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    },
+                    navigationIcon = {
                         IconButton(
-                            onClick = {
-                                if (isTtsActive) stopTts() else startTtsFromCurrent()
-                            },
+                            onClick = onBackClick,
                             modifier = Modifier
                                 .size(48.dp)
-                                .semantics {
-                                    contentDescription = if (isTtsActive) {
-                                        "Sesli okumayı durdur"
-                                    } else {
-                                        "Sesli okumayı başlat"
-                                    }
-                                },
+                                .semantics { contentDescription = "Kütüphaneye dön" },
                         ) {
                             Icon(
-                                imageVector = if (isTtsActive) {
-                                    Icons.Rounded.Stop
-                                } else {
-                                    Icons.AutoMirrored.Rounded.VolumeUp
-                                },
-                                tint = if (isTtsActive) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurface
-                                },
-                                modifier = Modifier.size(20.dp),
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                                 contentDescription = null,
                             )
                         }
-                    }
-
-                    if (!pdfOriginalMode && parsedBook != null) {
-                        IconButton(
-                            onClick = { showSearchSheet = true },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .semantics { contentDescription = "Kitap içinde ara" },
-                        ) {
-                            Icon(imageVector = Icons.Rounded.Search, contentDescription = null)
-                        }
-                    }
-
-                    IconButton(
-                        onClick = { showSettingsSheet = true },
-                        modifier = Modifier
-                            .size(48.dp)
-                            .semantics { contentDescription = "Okuma ve görünüm ayarları" },
-                    ) {
-                        Icon(imageVector = Icons.Rounded.TextFields, contentDescription = null)
-                    }
-
-                    Box {
-                        IconButton(
-                            onClick = { showOverflowMenu = true },
-                            modifier = Modifier
-                                .size(48.dp)
-                                .semantics { contentDescription = "Diğer seçenekler" },
-                        ) {
-                            Icon(imageVector = Icons.Rounded.MoreVert, contentDescription = null)
-                        }
-                        DropdownMenu(
-                            expanded = showOverflowMenu,
-                            onDismissRequest = { showOverflowMenu = false },
-                        ) {
-                            if (!pdfOriginalMode && parsedBook != null) {
-                                DropdownMenuItem(
-                                    text = {
-                                        Text(
-                                            if (isCurrentPositionBookmarked) "Yer İmini Kaldır" else "Yer İmi Ekle",
-                                        )
-                                    },
-                                    leadingIcon = {
-                                        Icon(
-                                            imageVector = if (isCurrentPositionBookmarked) {
-                                                Icons.Rounded.Bookmark
-                                            } else {
-                                                Icons.Rounded.BookmarkBorder
-                                            },
-                                            contentDescription = null,
-                                        )
-                                    },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        val entity = bookEntity ?: return@DropdownMenuItem
-                                        val chapterTitle = parsedBook?.chapters
-                                            ?.getOrNull(currentChapterIndex)?.title
-                                            ?: "Bölüm ${currentChapterIndex + 1}"
-                                        val label = if (settings.readingMode == ReadingMode.PAGED) {
-                                            "Sayfa ${pagePagerState.currentPage + 1} — $chapterTitle"
+                    },
+                    actions = {
+                        // Subtle, compact TTS icon
+                        if (!pdfOriginalMode && parsedBook != null) {
+                            IconButton(
+                                onClick = {
+                                    if (isTtsActiveForThisBook) {
+                                        TtsPlaybackHub.stop(context)
+                                    } else {
+                                        startTtsFromCurrent()
+                                    }
+                                },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .semantics {
+                                        contentDescription = if (isTtsActiveForThisBook) {
+                                            "Sesli okumayı durdur"
                                         } else {
-                                            chapterTitle
-                                        }
-                                        scope.launch {
-                                            val added = repository.toggleBookmark(
-                                                bookId = entity.id,
-                                                chapterIndex = currentChapterIndex,
-                                                blockIndex = currentBlockIndex,
-                                                label = label,
-                                            )
-                                            Toast.makeText(
-                                                context,
-                                                if (added) "Yer imi eklendi." else "Yer imi kaldırıldı.",
-                                                Toast.LENGTH_SHORT,
-                                            ).show()
+                                            "Sesli okumayı başlat"
                                         }
                                     },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Notlar ve Yer İmleri (${annotations.size + bookmarks.size})") },
-                                    leadingIcon = {
-                                        Icon(Icons.Rounded.Bookmarks, contentDescription = null)
+                            ) {
+                                Icon(
+                                    imageVector = if (isTtsActiveForThisBook) {
+                                        Icons.Rounded.Stop
+                                    } else {
+                                        Icons.AutoMirrored.Rounded.VolumeUp
                                     },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        showNotesSheet = true
+                                    tint = if (isTtsActiveForThisBook) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurface
                                     },
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("İçindekiler") },
-                                    leadingIcon = {
-                                        Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, contentDescription = null)
-                                    },
-                                    onClick = {
-                                        showOverflowMenu = false
-                                        showTocSheet = true
-                                    },
+                                    modifier = Modifier.size(20.dp),
+                                    contentDescription = null,
                                 )
                             }
-                            if (isPdf) {
+                        }
+
+                        IconButton(
+                            onClick = { showSettingsSheet = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .semantics { contentDescription = "Okuma ve görünüm ayarları" },
+                        ) {
+                            Icon(imageVector = Icons.Rounded.TextFields, contentDescription = null)
+                        }
+
+                        Box {
+                            IconButton(
+                                onClick = { showOverflowMenu = true },
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .semantics { contentDescription = "Diğer seçenekler" },
+                            ) {
+                                Icon(imageVector = Icons.Rounded.MoreVert, contentDescription = null)
+                            }
+                            DropdownMenu(
+                                expanded = showOverflowMenu,
+                                onDismissRequest = { showOverflowMenu = false },
+                            ) {
+                                if (!pdfOriginalMode && parsedBook != null) {
+                                    DropdownMenuItem(
+                                        text = { Text("Kitap İçinde Ara") },
+                                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            showSearchSheet = true
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                if (isCurrentPositionBookmarked) "Yer İmini Kaldır" else "Yer İmi Ekle",
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (isCurrentPositionBookmarked) {
+                                                    Icons.Rounded.Bookmark
+                                                } else {
+                                                    Icons.Rounded.BookmarkBorder
+                                                },
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            val entity = bookEntity ?: return@DropdownMenuItem
+                                            val chapterTitle = parsedBook?.chapters
+                                                ?.getOrNull(currentChapterIndex)?.title
+                                                ?: "Bölüm ${currentChapterIndex + 1}"
+                                            val label = if (settings.readingMode == ReadingMode.PAGED) {
+                                                "Sayfa ${pagePagerState.currentPage + 1} — $chapterTitle"
+                                            } else {
+                                                chapterTitle
+                                            }
+                                            scope.launch {
+                                                val added = repository.toggleBookmark(
+                                                    bookId = entity.id,
+                                                    chapterIndex = currentChapterIndex,
+                                                    blockIndex = currentBlockIndex,
+                                                    label = label,
+                                                )
+                                                Toast.makeText(
+                                                    context,
+                                                    if (added) "Yer imi eklendi." else "Yer imi kaldırıldı.",
+                                                    Toast.LENGTH_SHORT,
+                                                ).show()
+                                            }
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Notlar ve Yer İmleri (${annotations.size + bookmarks.size})") },
+                                        leadingIcon = { Icon(Icons.Rounded.Bookmarks, contentDescription = null) },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            showNotesSheet = true
+                                        },
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("İçindekiler") },
+                                        leadingIcon = {
+                                            Icon(Icons.AutoMirrored.Rounded.FormatListBulleted, contentDescription = null)
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            showTocSheet = true
+                                        },
+                                    )
+                                }
                                 DropdownMenuItem(
-                                    text = {
-                                        Text(if (pdfOriginalMode) "Metin Moduna Geç" else "Orijinal PDF Sayfa Modu")
-                                    },
+                                    text = { Text(if (isFocusMode) "Tam Ekrandan Çık" else "Tam Ekran Modu") },
                                     leadingIcon = {
                                         Icon(
-                                            imageVector = if (pdfOriginalMode) {
-                                                Icons.Rounded.Description
+                                            imageVector = if (isFocusMode) {
+                                                Icons.Rounded.FullscreenExit
                                             } else {
-                                                Icons.Rounded.PictureAsPdf
+                                                Icons.Rounded.Fullscreen
                                             },
                                             contentDescription = null,
                                         )
                                     },
                                     onClick = {
                                         showOverflowMenu = false
-                                        if (!pdfOriginalMode) stopTts()
-                                        pdfOriginalMode = !pdfOriginalMode
-                                        pdfZoomLevel = 1f
+                                        isFocusMode = !isFocusMode
                                     },
                                 )
+                                if (isPdf) {
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(if (pdfOriginalMode) "Metin Moduna Geç" else "Orijinal PDF Sayfa Modu")
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (pdfOriginalMode) {
+                                                    Icons.Rounded.Description
+                                                } else {
+                                                    Icons.Rounded.PictureAsPdf
+                                                },
+                                                contentDescription = null,
+                                            )
+                                        },
+                                        onClick = {
+                                            showOverflowMenu = false
+                                            if (!pdfOriginalMode && isTtsActiveForThisBook) {
+                                                TtsPlaybackHub.stop(context)
+                                            }
+                                            pdfOriginalMode = !pdfOriginalMode
+                                            pdfZoomLevel = 1f
+                                        },
+                                    )
+                                }
                             }
                         }
-                    }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                ),
-            )
-        },
-        bottomBar = {
-            if (!isLoading && parsedBook != null) {
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                    ),
+                )
+            }
+
+            // Animated Bottom Bar + Mini TTS Bar (glides away in Focus Mode)
+            AnimatedVisibility(
+                visible = !isFocusMode && !isLoading && parsedBook != null,
+                enter = slideInVertically { it } + fadeIn(),
+                exit = slideOutVertically { it } + fadeOut(),
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    AnimatedVisibility(visible = isTtsActive) {
+                    AnimatedVisibility(visible = isTtsActiveForThisBook) {
                         MiniTtsControlBar(
-                            isPaused = isTtsPaused,
-                            timerOption = activeTimerOption,
-                            remainingSeconds = remainingTimerSeconds,
-                            onTogglePlayPause = {
-                                if (isTtsPaused) {
-                                    isTtsPaused = false
-                                    speakAtLocation(ttsChapterIndex, ttsBlockIndex)
-                                } else {
-                                    isTtsPaused = true
-                                }
-                            },
-                            onCycleSleepTimer = {
-                                val next = activeTimerOption.next()
-                                activeTimerOption = next
-                                remainingTimerSeconds = next.minutes * 60
-                            },
-                            onStop = { stopTts() },
+                            isPaused = ttsPlayback.isPaused,
+                            timerOption = ttsPlayback.timerOption,
+                            remainingSeconds = ttsPlayback.remainingTimerSeconds,
+                            onTogglePlayPause = { TtsPlaybackHub.togglePause(context) },
+                            onCycleSleepTimer = { TtsPlaybackHub.cycleSleepTimer(context) },
+                            onStop = { TtsPlaybackHub.stop(context) },
                         )
                     }
 
@@ -797,7 +893,7 @@ fun ReaderScreen(
                         totalCount = when {
                             pdfOriginalMode && pdfHolder != null -> pdfHolder.pageCount.coerceAtLeast(1)
                             settings.readingMode == ReadingMode.PAGED -> pages.size.coerceAtLeast(1)
-                            else -> parsedBook!!.chapters.size.coerceAtLeast(1)
+                            else -> (parsedBook?.chapters?.size ?: 1).coerceAtLeast(1)
                         },
                         onPrevious = {
                             scope.launch {
@@ -832,7 +928,7 @@ fun ReaderScreen(
                                         }
                                     }
                                     else -> {
-                                        if (currentChapterIndex < parsedBook!!.chapters.size - 1) {
+                                        if (currentChapterIndex < (parsedBook?.chapters?.size ?: 1) - 1) {
                                             currentChapterIndex++
                                         }
                                     }
@@ -853,103 +949,12 @@ fun ReaderScreen(
                                     else ->
                                         currentChapterIndex = target.coerceIn(
                                             0,
-                                            (parsedBook!!.chapters.size - 1).coerceAtLeast(0),
+                                            ((parsedBook?.chapters?.size ?: 1) - 1).coerceAtLeast(0),
                                         )
                                 }
                             }
                         },
                     )
-                }
-            }
-        },
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .background(MaterialTheme.colorScheme.background),
-        ) {
-            when {
-                isLoading -> {
-                    Column(
-                        modifier = Modifier.align(Alignment.Center),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        CircularProgressIndicator()
-                        Text(
-                            text = "Kitap hazırlanıyor…",
-                            style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-                errorMessage != null -> {
-                    Text(
-                        text = errorMessage ?: "Bir hata oluştu.",
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .padding(24.dp),
-                    )
-                }
-                pdfOriginalMode && pdfHolder != null -> {
-                    PdfOriginalPager(
-                        holder = pdfHolder,
-                        pagerState = pdfPagerState,
-                        themeMode = themeMode,
-                        zoomLevel = pdfZoomLevel,
-                        onZoomChange = { pdfZoomLevel = it },
-                    )
-                }
-                settings.readingMode == ReadingMode.PAGED && pages.isNotEmpty() -> {
-                    HorizontalPager(
-                        state = pagePagerState,
-                        modifier = Modifier.fillMaxSize(),
-                    ) { pageIdx ->
-                        val page = pages[pageIdx]
-                        PagedBookLeaf(
-                            page = page,
-                            totalPages = pages.size,
-                            settings = settings,
-                            isDarkSurface = isDarkSurface,
-                            annotationMap = annotationMap,
-                            activeTtsLocation = activeTtsLocation,
-                            onAnnotateBlock = { chIdx, blkIdx, text, existing ->
-                                editTarget = BlockEditTarget(chIdx, blkIdx, text, existing)
-                            },
-                        )
-                    }
-                }
-                parsedBook != null -> {
-                    val chapter = parsedBook!!.chapters.getOrNull(currentChapterIndex)
-                    if (chapter != null) {
-                        LazyColumn(
-                            state = scrollListState,
-                            contentPadding = PaddingValues(
-                                horizontal = settings.horizontalMarginDp.dp,
-                                vertical = 22.dp,
-                            ),
-                            verticalArrangement = Arrangement.spacedBy(settings.paragraphSpacingDp.dp),
-                            modifier = Modifier.fillMaxSize(),
-                        ) {
-                            itemsIndexed(items = chapter.blocks) { blkIdx, block ->
-                                val existing = annotationMap[chapter.index to blkIdx]
-                                val isSpoken = activeTtsLocation == (chapter.index to blkIdx)
-                                ReaderBlockView(
-                                    block = block,
-                                    settings = settings,
-                                    annotation = existing,
-                                    isDarkSurface = isDarkSurface,
-                                    isCurrentlySpoken = isSpoken,
-                                    onTapForAnnotation = { text ->
-                                        editTarget = BlockEditTarget(chapter.index, blkIdx, text, existing)
-                                    },
-                                )
-                            }
-                        }
-                    }
                 }
             }
         }
@@ -1130,7 +1135,7 @@ fun ReaderScreen(
         }
     }
 
-    // Reader Settings ("Aa") Sheet
+    // Reader Settings ("Tt") Sheet
     if (showSettingsSheet) {
         ReaderSettingsSheet(
             settings = settings,
@@ -1144,6 +1149,7 @@ fun ReaderScreen(
             onFontFamilyChange = { fam -> scope.launch { readerPreferences.setFontFamily(fam) } },
             onFontWeightChange = { w -> scope.launch { readerPreferences.setFontWeight(w) } },
             onTextAlignChange = { a -> scope.launch { readerPreferences.setTextAlign(a) } },
+            onKeepScreenOnChange = { v -> scope.launch { readerPreferences.setKeepScreenOn(v) } },
             onReadingModeChange = { mode -> scope.launch { readerPreferences.setReadingMode(mode) } },
             onThemeModeChange = onThemeModeChange,
         )
@@ -1168,7 +1174,7 @@ private fun MiniTtsControlBar(
     }
 
     Surface(
-        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.94f),
         modifier = Modifier.fillMaxWidth(),
     ) {
         Row(
@@ -1241,6 +1247,7 @@ private fun PagedBookLeaf(
     isDarkSurface: Boolean,
     annotationMap: Map<Pair<Int, Int>, AnnotationEntity>,
     activeTtsLocation: Pair<Int, Int>?,
+    onToggleFocusMode: () -> Unit,
     onAnnotateBlock: (chapterIndex: Int, blockIndex: Int, text: String, existing: AnnotationEntity?) -> Unit,
 ) {
     val percent = (((page.pageIndex + 1).toFloat() / totalPages.coerceAtLeast(1)) * 100f)
@@ -1281,7 +1288,8 @@ private fun PagedBookLeaf(
                     annotation = existing,
                     isDarkSurface = isDarkSurface,
                     isCurrentlySpoken = isSpoken,
-                    onTapForAnnotation = { text ->
+                    onTapSurface = onToggleFocusMode,
+                    onLongPressForAnnotation = { text ->
                         onAnnotateBlock(page.chapterIndex, indexed.blockIndex, text, existing)
                     },
                 )
@@ -1465,6 +1473,7 @@ private fun ReaderSettingsSheet(
     onFontFamilyChange: (ReaderFontFamily) -> Unit,
     onFontWeightChange: (ReaderFontWeight) -> Unit,
     onTextAlignChange: (ReaderTextAlign) -> Unit,
+    onKeepScreenOnChange: (Boolean) -> Unit,
     onReadingModeChange: (ReadingMode) -> Unit,
     onThemeModeChange: (AppThemeMode) -> Unit,
 ) {
@@ -1486,6 +1495,28 @@ private fun ReaderSettingsSheet(
                 style = MaterialTheme.typography.headlineMedium,
                 modifier = Modifier.semantics { heading() },
             )
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(text = "Ekranı Açık Tut", style = MaterialTheme.typography.titleMedium)
+                    Text(
+                        text = "Okurken ekranın kapanmasını engeller.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Switch(
+                    checked = settings.keepScreenOn,
+                    onCheckedChange = onKeepScreenOnChange,
+                )
+            }
 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(text = "Tema", style = MaterialTheme.typography.titleMedium)
@@ -1668,6 +1699,7 @@ private fun ReaderSettingsSheet(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun ReaderBlockView(
     block: ContentBlock,
@@ -1675,7 +1707,8 @@ private fun ReaderBlockView(
     annotation: AnnotationEntity?,
     isDarkSurface: Boolean,
     isCurrentlySpoken: Boolean,
-    onTapForAnnotation: (String) -> Unit,
+    onTapSurface: () -> Unit,
+    onLongPressForAnnotation: (String) -> Unit,
 ) {
     val bodyFontSize = settings.fontSizeSp.sp
     val bodyLineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp
@@ -1707,7 +1740,13 @@ private fun ReaderBlockView(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
-                    .then(if (isCurrentlySpoken) Modifier.background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)) else Modifier)
+                    .then(
+                        if (isCurrentlySpoken) {
+                            Modifier.background(MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f))
+                        } else {
+                            Modifier
+                        },
+                    )
                     .padding(top = 8.dp, bottom = 4.dp)
                     .semantics { heading() },
             )
@@ -1718,7 +1757,11 @@ private fun ReaderBlockView(
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
                     .then(if (bgTint != null) Modifier.background(bgTint) else Modifier)
-                    .clickable(onClick = { onTapForAnnotation(block.text) })
+                    .combinedClickable(
+                        onClick = onTapSurface,
+                        onLongClick = { onLongPressForAnnotation(block.text) },
+                        onLongClickLabel = "Vurgula ve not ekle",
+                    )
                     .padding(
                         horizontal = if (bgTint != null) 10.dp else 0.dp,
                         vertical = if (bgTint != null) 8.dp else 2.dp,
@@ -1760,7 +1803,11 @@ private fun ReaderBlockView(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = { onTapForAnnotation(block.text) }),
+                        .combinedClickable(
+                            onClick = onTapSurface,
+                            onLongClick = { onLongPressForAnnotation(block.text) },
+                            onLongClickLabel = "Vurgula ve not ekle",
+                        ),
                     shape = RoundedCornerShape(10.dp),
                     color = bgTint ?: MaterialTheme.colorScheme.surfaceContainerLow,
                     border = BorderStroke(

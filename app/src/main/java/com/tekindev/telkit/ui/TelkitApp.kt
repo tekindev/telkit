@@ -1,5 +1,7 @@
 package com.tekindev.telkit.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -27,15 +29,20 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.tekindev.telkit.data.repository.BookRepository
 import com.tekindev.telkit.data.update.GitHubUpdater
 import com.tekindev.telkit.data.update.InstallResult
 import com.tekindev.telkit.data.update.UpdateCheckResult
 import com.tekindev.telkit.data.update.UpdateInfo
 import com.tekindev.telkit.ui.library.LibraryScreen
+import com.tekindev.telkit.ui.reader.ReaderScreen
 import com.tekindev.telkit.ui.settings.SettingsScreen
 import com.tekindev.telkit.ui.settings.UpdateUiState
 import com.tekindev.telkit.ui.theme.AppThemeMode
@@ -50,6 +57,8 @@ private enum class TopLevelDestination(
     SETTINGS("settings", "Ayarlar", Icons.Rounded.Settings),
 }
 
+private const val READER_ROUTE = "reader/{bookId}"
+
 @Composable
 fun TelkitApp(
     themeMode: AppThemeMode,
@@ -57,13 +66,39 @@ fun TelkitApp(
 ) {
     val context = LocalContext.current
     val updater = remember(context) { GitHubUpdater(context.applicationContext) }
+    val bookRepository = remember(context) { BookRepository(context.applicationContext) }
+    val books by bookRepository.observeBooks().collectAsStateWithLifecycle(initialValue = emptyList())
+
     var updateState by remember { mutableStateOf(UpdateUiState()) }
+    var isImporting by remember { mutableStateOf(false) }
 
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: TopLevelDestination.LIBRARY.route
+    val showBottomBar = currentRoute == TopLevelDestination.LIBRARY.route ||
+        currentRoute == TopLevelDestination.SETTINGS.route
+
+    val openDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            isImporting = true
+            val result = bookRepository.importBook(uri)
+            isImporting = false
+            result
+                .onSuccess { book ->
+                    snackbarHostState.showSnackbar("\"${book.title}\" kütüphaneye eklendi.")
+                }
+                .onFailure { err ->
+                    snackbarHostState.showSnackbar(
+                        err.localizedMessage ?: "Kitap eklenirken hata oluştu.",
+                    )
+                }
+        }
+    }
 
     fun runUpdateCheck(manual: Boolean) {
         if (updateState.isChecking || updateState.isDownloading) return
@@ -147,7 +182,6 @@ fun TelkitApp(
         }
     }
 
-    // Quietly check GitHub Releases once on launch so the Settings badge appears if an update exists
     LaunchedEffect(Unit) {
         runUpdateCheck(manual = false)
     }
@@ -158,65 +192,94 @@ fun TelkitApp(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         bottomBar = {
-            NavigationBar(
-                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-            ) {
-                TopLevelDestination.entries.forEach { destination ->
-                    val selected = currentRoute == destination.route
-                    val showBadge = destination == TopLevelDestination.SETTINGS && hasUpdate
-                    NavigationBarItem(
-                        selected = selected,
-                        onClick = {
-                            if (!selected) {
-                                navController.navigate(destination.route) {
-                                    popUpTo(navController.graph.startDestinationId) {
-                                        saveState = true
+            if (showBottomBar) {
+                NavigationBar(
+                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                ) {
+                    TopLevelDestination.entries.forEach { destination ->
+                        val selected = currentRoute == destination.route
+                        val showBadge = destination == TopLevelDestination.SETTINGS && hasUpdate
+                        NavigationBarItem(
+                            selected = selected,
+                            onClick = {
+                                if (!selected) {
+                                    navController.navigate(destination.route) {
+                                        popUpTo(navController.graph.startDestinationId) {
+                                            saveState = true
+                                        }
+                                        launchSingleTop = true
+                                        restoreState = true
                                     }
-                                    launchSingleTop = true
-                                    restoreState = true
                                 }
-                            }
-                        },
-                        icon = {
-                            if (showBadge) {
-                                BadgedBox(badge = { Badge() }) {
+                            },
+                            icon = {
+                                if (showBadge) {
+                                    BadgedBox(badge = { Badge() }) {
+                                        Icon(
+                                            imageVector = destination.icon,
+                                            contentDescription = null,
+                                        )
+                                    }
+                                } else {
                                     Icon(
                                         imageVector = destination.icon,
                                         contentDescription = null,
                                     )
                                 }
+                            },
+                            label = { Text(text = destination.label) },
+                            modifier = if (showBadge) {
+                                Modifier.semantics {
+                                    contentDescription = "Ayarlar, yeni güncelleme mevcut"
+                                }
                             } else {
-                                Icon(
-                                    imageVector = destination.icon,
-                                    contentDescription = null,
-                                )
-                            }
-                        },
-                        label = { Text(text = destination.label) },
-                        modifier = if (showBadge) {
-                            Modifier.semantics {
-                                contentDescription = "Ayarlar, yeni güncelleme mevcut"
-                            }
-                        } else {
-                            Modifier
-                        },
-                    )
+                                Modifier
+                            },
+                        )
+                    }
                 }
             }
         },
     ) { innerPadding ->
-        Box(modifier = Modifier.padding(bottom = innerPadding.calculateBottomPadding())) {
+        Box(
+            modifier = if (showBottomBar) {
+                Modifier.padding(bottom = innerPadding.calculateBottomPadding())
+            } else {
+                Modifier
+            },
+        ) {
             NavHost(
                 navController = navController,
                 startDestination = TopLevelDestination.LIBRARY.route,
             ) {
                 composable(TopLevelDestination.LIBRARY.route) {
                     LibraryScreen(
+                        books = books,
+                        isImporting = isImporting,
                         onAddBookClick = {
+                            openDocumentLauncher.launch(
+                                arrayOf(
+                                    "application/epub+zip",
+                                    "application/pdf",
+                                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                    "text/plain",
+                                    "text/markdown",
+                                    "*/*",
+                                ),
+                            )
+                        },
+                        onBookClick = { book ->
+                            navController.navigate("reader/${book.id}")
+                        },
+                        onUpdateBookCover = { book, newTitle, newColorIndex ->
                             scope.launch {
-                                snackbarHostState.showSnackbar(
-                                    message = "Kitap içe aktarma Faz 2'de aktif olacak.",
-                                )
+                                bookRepository.updateCover(book.id, newTitle, newColorIndex)
+                            }
+                        },
+                        onDeleteBook = { book ->
+                            scope.launch {
+                                bookRepository.deleteBook(book)
+                                snackbarHostState.showSnackbar("\"${book.title}\" silindi.")
                             }
                         },
                     )
@@ -228,6 +291,17 @@ fun TelkitApp(
                         onThemeModeChange = onThemeModeChange,
                         onCheckUpdatesClick = { runUpdateCheck(manual = true) },
                         onDownloadAndInstallClick = { info -> startDownloadAndInstall(info) },
+                    )
+                }
+                composable(
+                    route = READER_ROUTE,
+                    arguments = listOf(navArgument("bookId") { type = NavType.LongType }),
+                ) { entry ->
+                    val bookId = entry.arguments?.getLong("bookId") ?: return@composable
+                    ReaderScreen(
+                        bookId = bookId,
+                        repository = bookRepository,
+                        onBackClick = { navController.popBackStack() },
                     )
                 }
             }

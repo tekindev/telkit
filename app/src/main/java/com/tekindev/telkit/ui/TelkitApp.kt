@@ -5,6 +5,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.LocalLibrary
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -14,17 +16,28 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import com.tekindev.telkit.data.update.GitHubUpdater
+import com.tekindev.telkit.data.update.InstallResult
+import com.tekindev.telkit.data.update.UpdateCheckResult
+import com.tekindev.telkit.data.update.UpdateInfo
 import com.tekindev.telkit.ui.library.LibraryScreen
 import com.tekindev.telkit.ui.settings.SettingsScreen
+import com.tekindev.telkit.ui.settings.UpdateUiState
 import com.tekindev.telkit.ui.theme.AppThemeMode
 import kotlinx.coroutines.launch
 
@@ -42,11 +55,104 @@ fun TelkitApp(
     themeMode: AppThemeMode,
     onThemeModeChange: (AppThemeMode) -> Unit,
 ) {
+    val context = LocalContext.current
+    val updater = remember(context) { GitHubUpdater(context.applicationContext) }
+    var updateState by remember { mutableStateOf(UpdateUiState()) }
+
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     val backStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = backStackEntry?.destination?.route ?: TopLevelDestination.LIBRARY.route
+
+    fun runUpdateCheck(manual: Boolean) {
+        if (updateState.isChecking || updateState.isDownloading) return
+        scope.launch {
+            updateState = updateState.copy(isChecking = true, errorMessage = null)
+            when (val result = updater.checkForUpdate()) {
+                is UpdateCheckResult.UpdateAvailable -> {
+                    updateState = updateState.copy(
+                        isChecking = false,
+                        availableUpdate = result.info,
+                        statusMessage = "Yeni sürüm bulundu: v${result.info.versionName}",
+                        errorMessage = null,
+                    )
+                    if (manual) {
+                        snackbarHostState.showSnackbar(
+                            "Yeni sürüm bulundu: v${result.info.versionName}",
+                        )
+                    }
+                }
+                UpdateCheckResult.UpToDate -> {
+                    updateState = updateState.copy(
+                        isChecking = false,
+                        availableUpdate = null,
+                        statusMessage = "Uygulama güncel.",
+                        errorMessage = null,
+                    )
+                    if (manual) {
+                        snackbarHostState.showSnackbar("Telkit zaten güncel.")
+                    }
+                }
+                is UpdateCheckResult.Error -> {
+                    updateState = updateState.copy(
+                        isChecking = false,
+                        errorMessage = if (manual) result.message else null,
+                    )
+                    if (manual) {
+                        snackbarHostState.showSnackbar("Güncelleme denetlenemedi: ${result.message}")
+                    }
+                }
+            }
+        }
+    }
+
+    fun startDownloadAndInstall(info: UpdateInfo) {
+        if (updateState.isDownloading) return
+        scope.launch {
+            updateState = updateState.copy(
+                isDownloading = true,
+                downloadProgress = 0f,
+                errorMessage = null,
+                statusMessage = "Güncelleme indiriliyor…",
+            )
+            try {
+                val apkFile = updater.downloadApk(info.apkUrl) { progress ->
+                    updateState = updateState.copy(downloadProgress = progress)
+                }
+                updateState = updateState.copy(
+                    isDownloading = false,
+                    downloadProgress = 1f,
+                    statusMessage = "İndirme tamamlandı, kurulum ekranı açılıyor.",
+                )
+                when (updater.installApk(apkFile)) {
+                    InstallResult.Launched -> Unit
+                    InstallResult.NeedsPermission -> {
+                        updateState = updateState.copy(
+                            statusMessage = "Devam etmek için bilinmeyen uygulama kurma iznini açıp tekrar dokun.",
+                        )
+                        snackbarHostState.showSnackbar(
+                            "Lütfen açılan ekrandan Telkit için yükleme iznini açıp tekrar dene.",
+                        )
+                    }
+                }
+            } catch (e: Exception) {
+                val msg = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "İndirme başarısız oldu."
+                updateState = updateState.copy(
+                    isDownloading = false,
+                    errorMessage = msg,
+                )
+                snackbarHostState.showSnackbar("Hata: $msg")
+            }
+        }
+    }
+
+    // Quietly check GitHub Releases once on launch so the Settings badge appears if an update exists
+    LaunchedEffect(Unit) {
+        runUpdateCheck(manual = false)
+    }
+
+    val hasUpdate = updateState.availableUpdate != null
 
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
@@ -57,6 +163,7 @@ fun TelkitApp(
             ) {
                 TopLevelDestination.entries.forEach { destination ->
                     val selected = currentRoute == destination.route
+                    val showBadge = destination == TopLevelDestination.SETTINGS && hasUpdate
                     NavigationBarItem(
                         selected = selected,
                         onClick = {
@@ -71,12 +178,28 @@ fun TelkitApp(
                             }
                         },
                         icon = {
-                            Icon(
-                                imageVector = destination.icon,
-                                contentDescription = null,
-                            )
+                            if (showBadge) {
+                                BadgedBox(badge = { Badge() }) {
+                                    Icon(
+                                        imageVector = destination.icon,
+                                        contentDescription = null,
+                                    )
+                                }
+                            } else {
+                                Icon(
+                                    imageVector = destination.icon,
+                                    contentDescription = null,
+                                )
+                            }
                         },
                         label = { Text(text = destination.label) },
+                        modifier = if (showBadge) {
+                            Modifier.semantics {
+                                contentDescription = "Ayarlar, yeni güncelleme mevcut"
+                            }
+                        } else {
+                            Modifier
+                        },
                     )
                 }
             }
@@ -101,14 +224,10 @@ fun TelkitApp(
                 composable(TopLevelDestination.SETTINGS.route) {
                     SettingsScreen(
                         themeMode = themeMode,
+                        updateState = updateState,
                         onThemeModeChange = onThemeModeChange,
-                        onCheckUpdatesClick = {
-                            scope.launch {
-                                snackbarHostState.showSnackbar(
-                                    message = "GitHub güncelleme kontrolü Faz 5'te aktif olacak.",
-                                )
-                            }
-                        },
+                        onCheckUpdatesClick = { runUpdateCheck(manual = true) },
+                        onDownloadAndInstallClick = { info -> startDownloadAndInstall(info) },
                     )
                 }
             }

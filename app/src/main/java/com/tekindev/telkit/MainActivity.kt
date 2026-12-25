@@ -1,9 +1,12 @@
 package com.tekindev.telkit
 
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
@@ -24,6 +27,21 @@ class MainActivity : ComponentActivity() {
             val themeMode by themePreferences.themeMode.collectAsStateWithLifecycle(
                 initialValue = AppThemeMode.LIGHT,
             )
+
+            DisposableEffect(themeMode) {
+                val useDarkIcons =
+                    themeMode == AppThemeMode.LIGHT || themeMode == AppThemeMode.SEPIA
+                val barStyle = if (useDarkIcons) {
+                    SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.dark(Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle,
+                )
+                onDispose {}
+            }
 
             TelkitTheme(themeMode = themeMode) {
                 TelkitApp(

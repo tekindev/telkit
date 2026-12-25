@@ -1,9 +1,14 @@
 name: Release APK
 
+# Disabled automatic tag trigger until a shared release keystore secret is configured,
+# so GitHub Actions does not overwrite locally signed APKs with an incompatible signature.
 on:
-  push:
-    tags:
-      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v0.1.2)'
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -32,10 +37,11 @@ jobs:
         run: ./gradlew assembleDebug
 
       - name: Rename APK for release
-        run: cp app/build/outputs/apk/debug/app-debug.apk telkit-${GITHUB_REF_NAME}.apk
+        run: cp app/build/outputs/apk/debug/app-debug.apk telkit-${{ inputs.tag }}.apk
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: telkit-${{ github.ref_name }}.apk
+          tag_name: ${{ inputs.tag }}
+          files: telkit-${{ inputs.tag }}.apk
           generate_release_notes: true

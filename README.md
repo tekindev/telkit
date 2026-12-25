@@ -9,17 +9,17 @@
 - **Gerçek Tema Uygulaması:** **Açık**, **Koyu**, **Sepya** ve **Yüksek Kontrast** temaları hem arayüze hem de kitabın içine uygulanır.
 - **Yer İmleri, Vurgular ve Notlar:** Kitap üzerinde not alma, vurgulama ve notlu kitabı **HTML / Markdown** olarak indirip paylaşma.
 - **Düzenlenebilir Tipografik Kapaklar:** Kapak resmi olmayan PDF, DOCX ve TXT kitapları için kitabın adıyla şık ve sonradan düzenlenebilir kapak tasarımları *(sonraki fazlarda)*.
-- **GitHub Üzerinden Güncelleme:** Ayarlar ekranından GitHub Releases kontrolü ve tek dokunuşla APK güncelleme.
+- **Sıfır İzin & Gizlilik:** Uygulama hiçbir çalışma zamanı veya internet izni istemez; güncellemeler doğrudan GitHub Releases sayfasından takip edilir.
 
 ## Terminalden Derleme ve Test
 
 ```powershell
-# Birim testlerini çalıştır ve debug APK üret
-.\gradlew.bat testDebugUnitTest assembleDebug
+# Birim testlerini çalıştır ve release APK üret
+.\gradlew.bat testDebugUnitTest assembleRelease
 
 # Bağlı Android cihaza yükle ve başlat
-adb install -r app\build\outputs\apk\debug\app-debug.apk
-adb shell am start -n com.tekindev.telkit/.MainActivity
+adb install -r app\build\outputs\apk\release\app-release.apk
+adb shell am start -n dev.tekin.telkit/com.tekindev.telkit.MainActivity
 ```
 
 ## Yol Haritası

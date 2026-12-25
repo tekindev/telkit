@@ -1,5 +1,6 @@
 package com.tekindev.telkit.ui
 
+import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -8,8 +9,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.LocalLibrary
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -28,8 +27,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -38,12 +35,10 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.tekindev.telkit.data.repository.BookRepository
-import com.tekindev.telkit.data.update.GitHubUpdater
-import com.tekindev.telkit.data.update.UpdateCheckResult
 import com.tekindev.telkit.ui.library.LibraryScreen
 import com.tekindev.telkit.ui.reader.ReaderScreen
 import com.tekindev.telkit.ui.settings.SettingsScreen
-import com.tekindev.telkit.ui.settings.UpdateUiState
+import com.tekindev.telkit.ui.settings.ThemeSettingsScreen
 import com.tekindev.telkit.ui.theme.AppThemeMode
 import kotlinx.coroutines.launch
 
@@ -56,7 +51,10 @@ private enum class TopLevelDestination(
     SETTINGS("settings", "Ayarlar", Icons.Rounded.Settings),
 }
 
+private const val THEME_SETTINGS_ROUTE = "settings/theme"
 private const val READER_ROUTE = "reader/{bookId}"
+private const val GITHUB_REPO_URL = "https://github.com/tekindev/telkit"
+private const val GITHUB_RELEASES_URL = "https://github.com/tekindev/telkit/releases/latest"
 
 @Composable
 fun TelkitApp(
@@ -66,11 +64,9 @@ fun TelkitApp(
     onThemeModeChange: (AppThemeMode) -> Unit,
 ) {
     val context = LocalContext.current
-    val updater = remember(context) { GitHubUpdater(context.applicationContext) }
     val bookRepository = remember(context) { BookRepository(context.applicationContext) }
     val books by bookRepository.observeBooks().collectAsStateWithLifecycle(initialValue = emptyList())
 
-    var updateState by remember { mutableStateOf(UpdateUiState()) }
     var isImporting by remember { mutableStateOf(false) }
 
     val navController = rememberNavController()
@@ -80,6 +76,19 @@ fun TelkitApp(
     val currentRoute = backStackEntry?.destination?.route ?: TopLevelDestination.LIBRARY.route
     val showBottomBar = currentRoute == TopLevelDestination.LIBRARY.route ||
         currentRoute == TopLevelDestination.SETTINGS.route
+
+    fun openExternalUrl(url: String) {
+        runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.onFailure {
+            scope.launch {
+                snackbarHostState.showSnackbar("Bağlantı açılamadı.")
+            }
+        }
+    }
 
     fun importBookUri(uri: Uri, openImmediately: Boolean) {
         scope.launch {
@@ -116,54 +125,6 @@ fun TelkitApp(
         importBookUri(uri, openImmediately = true)
     }
 
-    fun runUpdateCheck(manual: Boolean) {
-        if (updateState.isChecking) return
-        scope.launch {
-            updateState = updateState.copy(isChecking = true, errorMessage = null)
-            when (val result = updater.checkForUpdate()) {
-                is UpdateCheckResult.UpdateAvailable -> {
-                    updateState = updateState.copy(
-                        isChecking = false,
-                        availableUpdate = result.info,
-                        statusMessage = "Yeni sürüm bulundu: v${result.info.versionName}",
-                        errorMessage = null,
-                    )
-                    if (manual) {
-                        snackbarHostState.showSnackbar(
-                            "Yeni sürüm bulundu: v${result.info.versionName}",
-                        )
-                    }
-                }
-                UpdateCheckResult.UpToDate -> {
-                    updateState = updateState.copy(
-                        isChecking = false,
-                        availableUpdate = null,
-                        statusMessage = "Uygulama güncel.",
-                        errorMessage = null,
-                    )
-                    if (manual) {
-                        snackbarHostState.showSnackbar("Telkit zaten güncel.")
-                    }
-                }
-                is UpdateCheckResult.Error -> {
-                    updateState = updateState.copy(
-                        isChecking = false,
-                        errorMessage = if (manual) result.message else null,
-                    )
-                    if (manual) {
-                        snackbarHostState.showSnackbar("Güncelleme denetlenemedi: ${result.message}")
-                    }
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(Unit) {
-        runUpdateCheck(manual = false)
-    }
-
-    val hasUpdate = updateState.availableUpdate != null
-
     Scaffold(
         containerColor = MaterialTheme.colorScheme.background,
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
@@ -174,7 +135,6 @@ fun TelkitApp(
                 ) {
                     TopLevelDestination.entries.forEach { destination ->
                         val selected = currentRoute == destination.route
-                        val showBadge = destination == TopLevelDestination.SETTINGS && hasUpdate
                         NavigationBarItem(
                             selected = selected,
                             onClick = {
@@ -189,28 +149,12 @@ fun TelkitApp(
                                 }
                             },
                             icon = {
-                                if (showBadge) {
-                                    BadgedBox(badge = { Badge() }) {
-                                        Icon(
-                                            imageVector = destination.icon,
-                                            contentDescription = null,
-                                        )
-                                    }
-                                } else {
-                                    Icon(
-                                        imageVector = destination.icon,
-                                        contentDescription = null,
-                                    )
-                                }
+                                Icon(
+                                    imageVector = destination.icon,
+                                    contentDescription = null,
+                                )
                             },
                             label = { Text(text = destination.label) },
-                            modifier = if (showBadge) {
-                                Modifier.semantics {
-                                    contentDescription = "Ayarlar, yeni güncelleme mevcut"
-                                }
-                            } else {
-                                Modifier
-                            },
                         )
                     }
                 }
@@ -254,10 +198,22 @@ fun TelkitApp(
                 composable(TopLevelDestination.SETTINGS.route) {
                     SettingsScreen(
                         themeMode = themeMode,
-                        updateState = updateState,
+                        onOpenThemesClick = {
+                            navController.navigate(THEME_SETTINGS_ROUTE)
+                        },
+                        onOpenGitHubReleasesClick = {
+                            openExternalUrl(GITHUB_RELEASES_URL)
+                        },
+                        onOpenGitHubRepoClick = {
+                            openExternalUrl(GITHUB_REPO_URL)
+                        },
+                    )
+                }
+                composable(THEME_SETTINGS_ROUTE) {
+                    ThemeSettingsScreen(
+                        themeMode = themeMode,
                         onThemeModeChange = onThemeModeChange,
-                        onCheckUpdatesClick = { runUpdateCheck(manual = true) },
-                        onDownloadClick = { info -> updater.openUpdateInBrowser(info) },
+                        onBackClick = { navController.popBackStack() },
                     )
                 }
                 composable(

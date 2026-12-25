@@ -20,6 +20,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Palette
@@ -53,6 +55,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.tekindev.telkit.BuildConfig
 import com.tekindev.telkit.data.preferences.ReaderSettings
+import com.tekindev.telkit.data.preferences.TtsSettings
+import com.tekindev.telkit.domain.stats.ReadingStatsSummary
 import com.tekindev.telkit.ui.theme.AppThemeMode
 import kotlin.math.roundToInt
 
@@ -61,8 +65,12 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     themeMode: AppThemeMode,
     readerSettings: ReaderSettings,
+    ttsSettings: TtsSettings,
+    statsSummary: ReadingStatsSummary,
     onOpenThemesClick: () -> Unit,
     onOpenTypographyClick: () -> Unit,
+    onOpenTtsClick: () -> Unit,
+    onOpenStatsClick: () -> Unit,
     onOpenGitHubReleasesClick: () -> Unit,
     onOpenGitHubRepoClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -117,6 +125,24 @@ fun SettingsScreen(
                 subtitle = typographySummary,
                 accessibilityLabel = "Yazı Ayarları. $typographySummary. Açmak için dokun.",
                 onClick = onOpenTypographyClick,
+            )
+
+            val ttsSummary = "Perde %${ttsSettings.pitchPercent} • Hız ${"%.1f".format(ttsSettings.speechRate)}×"
+            SettingsMenuCard(
+                icon = Icons.AutoMirrored.Rounded.VolumeUp,
+                title = "Metin Okuma",
+                subtitle = ttsSummary,
+                accessibilityLabel = "Metin Okuma ayarları. $ttsSummary. Açmak için dokun.",
+                onClick = onOpenTtsClick,
+            )
+
+            val statsSummaryText = "Bugün ${statsSummary.todayMinutes} dk • ${statsSummary.finishedBooks}/${statsSummary.totalBooks} kitap bitti"
+            SettingsMenuCard(
+                icon = Icons.Rounded.BarChart,
+                title = "İstatistiklerim",
+                subtitle = statsSummaryText,
+                accessibilityLabel = "Okuma istatistiklerim. $statsSummaryText. Açmak için dokun.",
+                onClick = onOpenStatsClick,
             )
 
             SettingsMenuCard(

@@ -11,6 +11,7 @@ import android.provider.OpenableColumns
 import com.tekindev.telkit.data.local.AnnotationEntity
 import com.tekindev.telkit.data.local.BookEntity
 import com.tekindev.telkit.data.local.BookmarkEntity
+import com.tekindev.telkit.data.local.ReadingSessionEntity
 import com.tekindev.telkit.data.local.TelkitDatabase
 import com.tekindev.telkit.data.parser.BookParserFactory
 import com.tekindev.telkit.domain.model.BookFormat
@@ -21,6 +22,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.time.LocalDate
 import java.util.UUID
 import java.util.zip.ZipFile
 import kotlin.math.abs
@@ -30,8 +32,38 @@ class BookRepository(private val context: Context) {
     private val bookDao = database.bookDao()
     private val bookmarkDao = database.bookmarkDao()
     private val annotationDao = database.annotationDao()
+    private val readingSessionDao = database.readingSessionDao()
 
     fun observeBooks(): Flow<List<BookEntity>> = bookDao.observeAllBooks()
+
+    fun observeReadingSessions(): Flow<List<ReadingSessionEntity>> =
+        readingSessionDao.observeAllSessions()
+
+    suspend fun recordReadingTime(
+        bookId: Long,
+        deltaSeconds: Long,
+        dateIso: String = LocalDate.now().toString(),
+    ) = withContext(Dispatchers.IO) {
+        if (deltaSeconds <= 0L) return@withContext
+        val now = System.currentTimeMillis()
+        val existing = readingSessionDao.getSession(bookId, dateIso)
+        if (existing == null) {
+            runCatching {
+                readingSessionDao.insertSession(
+                    ReadingSessionEntity(
+                        bookId = bookId,
+                        dateIso = dateIso,
+                        durationSeconds = deltaSeconds,
+                        updatedAt = now,
+                    ),
+                )
+            }.onFailure {
+                readingSessionDao.addDuration(bookId, dateIso, deltaSeconds, now)
+            }
+        } else {
+            readingSessionDao.addDuration(bookId, dateIso, deltaSeconds, now)
+        }
+    }
 
     fun observeBookmarks(bookId: Long): Flow<List<BookmarkEntity>> =
         bookmarkDao.observeBookmarks(bookId)

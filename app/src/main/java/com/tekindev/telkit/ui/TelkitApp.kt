@@ -36,11 +36,16 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.tekindev.telkit.data.preferences.ReaderPreferences
 import com.tekindev.telkit.data.preferences.ReaderSettings
+import com.tekindev.telkit.data.preferences.TtsPreferences
+import com.tekindev.telkit.data.preferences.TtsSettings
 import com.tekindev.telkit.data.repository.BookRepository
+import com.tekindev.telkit.domain.stats.ReadingStatsCalculator
 import com.tekindev.telkit.ui.library.LibraryScreen
 import com.tekindev.telkit.ui.reader.ReaderScreen
 import com.tekindev.telkit.ui.settings.SettingsScreen
+import com.tekindev.telkit.ui.settings.StatsSettingsScreen
 import com.tekindev.telkit.ui.settings.ThemeSettingsScreen
+import com.tekindev.telkit.ui.settings.TtsSettingsScreen
 import com.tekindev.telkit.ui.settings.TypographySettingsScreen
 import com.tekindev.telkit.ui.theme.AppThemeMode
 import kotlinx.coroutines.launch
@@ -56,6 +61,8 @@ private enum class TopLevelDestination(
 
 private const val THEME_SETTINGS_ROUTE = "settings/theme"
 private const val TYPOGRAPHY_SETTINGS_ROUTE = "settings/typography"
+private const val TTS_SETTINGS_ROUTE = "settings/tts"
+private const val STATS_SETTINGS_ROUTE = "settings/stats"
 private const val READER_ROUTE = "reader/{bookId}"
 private const val GITHUB_REPO_URL = "https://github.com/tekindev/telkit"
 private const val GITHUB_RELEASES_URL = "https://github.com/tekindev/telkit/releases/latest"
@@ -70,10 +77,21 @@ fun TelkitApp(
     val context = LocalContext.current
     val bookRepository = remember(context) { BookRepository(context.applicationContext) }
     val readerPreferences = remember(context) { ReaderPreferences(context.applicationContext) }
+    val ttsPreferences = remember(context) { TtsPreferences(context.applicationContext) }
+
     val readerSettings by readerPreferences.settings.collectAsStateWithLifecycle(
         initialValue = ReaderSettings(),
     )
+    val ttsSettings by ttsPreferences.settings.collectAsStateWithLifecycle(
+        initialValue = TtsSettings(),
+    )
     val books by bookRepository.observeBooks().collectAsStateWithLifecycle(initialValue = emptyList())
+    val readingSessions by bookRepository.observeReadingSessions()
+        .collectAsStateWithLifecycle(initialValue = emptyList())
+
+    val statsSummary = remember(readingSessions, books) {
+        ReadingStatsCalculator.calculate(readingSessions, books)
+    }
 
     var isImporting by remember { mutableStateOf(false) }
 
@@ -230,18 +248,14 @@ fun TelkitApp(
                     SettingsScreen(
                         themeMode = themeMode,
                         readerSettings = readerSettings,
-                        onOpenThemesClick = {
-                            navController.navigate(THEME_SETTINGS_ROUTE)
-                        },
-                        onOpenTypographyClick = {
-                            navController.navigate(TYPOGRAPHY_SETTINGS_ROUTE)
-                        },
-                        onOpenGitHubReleasesClick = {
-                            openExternalUrl(GITHUB_RELEASES_URL)
-                        },
-                        onOpenGitHubRepoClick = {
-                            openExternalUrl(GITHUB_REPO_URL)
-                        },
+                        ttsSettings = ttsSettings,
+                        statsSummary = statsSummary,
+                        onOpenThemesClick = { navController.navigate(THEME_SETTINGS_ROUTE) },
+                        onOpenTypographyClick = { navController.navigate(TYPOGRAPHY_SETTINGS_ROUTE) },
+                        onOpenTtsClick = { navController.navigate(TTS_SETTINGS_ROUTE) },
+                        onOpenStatsClick = { navController.navigate(STATS_SETTINGS_ROUTE) },
+                        onOpenGitHubReleasesClick = { openExternalUrl(GITHUB_RELEASES_URL) },
+                        onOpenGitHubRepoClick = { openExternalUrl(GITHUB_REPO_URL) },
                     )
                 }
                 composable(THEME_SETTINGS_ROUTE) {
@@ -268,6 +282,23 @@ fun TelkitApp(
                         onBackClick = { navController.popBackStack() },
                     )
                 }
+                composable(TTS_SETTINGS_ROUTE) {
+                    TtsSettingsScreen(
+                        settings = ttsSettings,
+                        onPitchChange = { p -> scope.launch { ttsPreferences.setPitchPercent(p) } },
+                        onRateChange = { r -> scope.launch { ttsPreferences.setSpeechRate(r) } },
+                        onVoiceChange = { v -> scope.launch { ttsPreferences.setVoiceName(v) } },
+                        onDefaultTimerChange = { t -> scope.launch { ttsPreferences.setDefaultSleepTimer(t) } },
+                        onResetClick = { scope.launch { ttsPreferences.resetToDefaults() } },
+                        onBackClick = { navController.popBackStack() },
+                    )
+                }
+                composable(STATS_SETTINGS_ROUTE) {
+                    StatsSettingsScreen(
+                        stats = statsSummary,
+                        onBackClick = { navController.popBackStack() },
+                    )
+                }
                 composable(
                     route = READER_ROUTE,
                     arguments = listOf(navArgument("bookId") { type = NavType.LongType }),
@@ -277,6 +308,7 @@ fun TelkitApp(
                         bookId = bookId,
                         repository = bookRepository,
                         readerPreferences = readerPreferences,
+                        ttsPreferences = ttsPreferences,
                         themeMode = themeMode,
                         onThemeModeChange = onThemeModeChange,
                         onBackClick = { navController.popBackStack() },

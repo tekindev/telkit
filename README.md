@@ -26,7 +26,7 @@ adb shell am start -n dev.tekin.telkit/com.tekindev.telkit.MainActivity
 
 - [x] **Faz 1:** Proje iskeleti, erişilebilir Material 3 arayüzü (4 tema), GitHub reposu ve CI/Release workflow'ları
 - [x] **Faz 2:** Room veri katmanı ve EPUB / PDF / DOCX / TXT ayrıştırıcıları
-- [ ] **Faz 3:** Kütüphane ekranı, kapak tasarımları ve erişilebilir okuyucu ekranı
+- [x] **Faz 3:** Kütüphane ekranı, kapak tasarımları ve erişilebilir okuyucu ekranı
 - [ ] **Faz 4:** Yer imleri, metin vurguları, notlar ve notlu kitabı dışa aktarma/paylaşma
 - [ ] **Faz 5:** Ayarlar ekranında GitHub Releases üzerinden güncelleme kontrolü ve kurulumu
 

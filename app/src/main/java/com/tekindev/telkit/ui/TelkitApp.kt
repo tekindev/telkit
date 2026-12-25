@@ -34,6 +34,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.tekindev.telkit.data.preferences.ReaderPreferences
 import com.tekindev.telkit.data.repository.BookRepository
 import com.tekindev.telkit.ui.library.LibraryScreen
 import com.tekindev.telkit.ui.reader.ReaderScreen
@@ -65,6 +66,7 @@ fun TelkitApp(
 ) {
     val context = LocalContext.current
     val bookRepository = remember(context) { BookRepository(context.applicationContext) }
+    val readerPreferences = remember(context) { ReaderPreferences(context.applicationContext) }
     val books by bookRepository.observeBooks().collectAsStateWithLifecycle(initialValue = emptyList())
 
     var isImporting by remember { mutableStateOf(false) }
@@ -224,6 +226,9 @@ fun TelkitApp(
                     ReaderScreen(
                         bookId = bookId,
                         repository = bookRepository,
+                        readerPreferences = readerPreferences,
+                        themeMode = themeMode,
+                        onThemeModeChange = onThemeModeChange,
                         onBackClick = { navController.popBackStack() },
                     )
                 }

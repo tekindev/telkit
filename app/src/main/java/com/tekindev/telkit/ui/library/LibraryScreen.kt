@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
@@ -160,6 +161,7 @@ fun LibraryScreen(
             if (books.isEmpty()) {
                 EmptyLibraryContent()
             } else {
+                val recentBook = books.firstOrNull { it.lastOpenedAt != null }
                 LazyVerticalGrid(
                     columns = GridCells.Fixed(2),
                     contentPadding = PaddingValues(
@@ -172,6 +174,17 @@ fun LibraryScreen(
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                     modifier = Modifier.fillMaxSize(),
                 ) {
+                    if (recentBook != null) {
+                        item(
+                            key = "continue_reading_${recentBook.id}",
+                            span = { GridItemSpan(2) },
+                        ) {
+                            ContinueReadingCard(
+                                book = recentBook,
+                                onClick = { onBookClick(recentBook) },
+                            )
+                        }
+                    }
                     items(items = books, key = { it.id }) { book ->
                         BookGridItem(
                             book = book,
@@ -310,6 +323,88 @@ fun LibraryScreen(
                 }
             },
         )
+    }
+}
+
+@Composable
+private fun ContinueReadingCard(
+    book: BookEntity,
+    onClick: () -> Unit,
+) {
+    val formatLabel = BookFormat.fromStorageName(book.format).label
+    Surface(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onClick)
+            .semantics(mergeDescendants = true) {
+                contentDescription =
+                    "Okumaya devam et: ${book.title}, yüzde ${book.progressPercent} okundu."
+            },
+        shape = RoundedCornerShape(22.dp),
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            BookCoverCard(
+                title = book.title,
+                author = book.author,
+                formatLabel = formatLabel,
+                coverPath = book.coverPath,
+                coverColorIndex = book.coverColorIndex,
+                modifier = Modifier.width(68.dp),
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Text(
+                    text = "OKUMAYA DEVAM ET",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = book.title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = book.author,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    LinearProgressIndicator(
+                        progress = { book.progressPercent / 100f },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(6.dp)
+                            .clip(CircleShape),
+                    )
+                    Text(
+                        text = "%${book.progressPercent}",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                }
+            }
+        }
     }
 }
 

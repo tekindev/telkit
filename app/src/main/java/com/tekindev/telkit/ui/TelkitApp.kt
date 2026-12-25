@@ -1,5 +1,6 @@
 package com.tekindev.telkit.ui
 
+import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -38,9 +39,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.tekindev.telkit.data.repository.BookRepository
 import com.tekindev.telkit.data.update.GitHubUpdater
-import com.tekindev.telkit.data.update.InstallResult
 import com.tekindev.telkit.data.update.UpdateCheckResult
-import com.tekindev.telkit.data.update.UpdateInfo
 import com.tekindev.telkit.ui.library.LibraryScreen
 import com.tekindev.telkit.ui.reader.ReaderScreen
 import com.tekindev.telkit.ui.settings.SettingsScreen
@@ -62,6 +61,8 @@ private const val READER_ROUTE = "reader/{bookId}"
 @Composable
 fun TelkitApp(
     themeMode: AppThemeMode,
+    incomingBookUri: Uri? = null,
+    onIncomingBookUriConsumed: () -> Unit = {},
     onThemeModeChange: (AppThemeMode) -> Unit,
 ) {
     val context = LocalContext.current
@@ -80,17 +81,18 @@ fun TelkitApp(
     val showBottomBar = currentRoute == TopLevelDestination.LIBRARY.route ||
         currentRoute == TopLevelDestination.SETTINGS.route
 
-    val openDocumentLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri == null) return@rememberLauncherForActivityResult
+    fun importBookUri(uri: Uri, openImmediately: Boolean) {
         scope.launch {
             isImporting = true
             val result = bookRepository.importBook(uri)
             isImporting = false
             result
                 .onSuccess { book ->
-                    snackbarHostState.showSnackbar("\"${book.title}\" kütüphaneye eklendi.")
+                    if (openImmediately) {
+                        navController.navigate("reader/${book.id}")
+                    } else {
+                        snackbarHostState.showSnackbar("\"${book.title}\" kütüphaneye eklendi.")
+                    }
                 }
                 .onFailure { err ->
                     snackbarHostState.showSnackbar(
@@ -100,8 +102,22 @@ fun TelkitApp(
         }
     }
 
+    val openDocumentLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            importBookUri(uri, openImmediately = false)
+        }
+    }
+
+    LaunchedEffect(incomingBookUri) {
+        val uri = incomingBookUri ?: return@LaunchedEffect
+        onIncomingBookUriConsumed()
+        importBookUri(uri, openImmediately = true)
+    }
+
     fun runUpdateCheck(manual: Boolean) {
-        if (updateState.isChecking || updateState.isDownloading) return
+        if (updateState.isChecking) return
         scope.launch {
             updateState = updateState.copy(isChecking = true, errorMessage = null)
             when (val result = updater.checkForUpdate()) {
@@ -138,46 +154,6 @@ fun TelkitApp(
                         snackbarHostState.showSnackbar("Güncelleme denetlenemedi: ${result.message}")
                     }
                 }
-            }
-        }
-    }
-
-    fun startDownloadAndInstall(info: UpdateInfo) {
-        if (updateState.isDownloading) return
-        scope.launch {
-            updateState = updateState.copy(
-                isDownloading = true,
-                downloadProgress = 0f,
-                errorMessage = null,
-                statusMessage = "Güncelleme indiriliyor…",
-            )
-            try {
-                val apkFile = updater.downloadApk(info.apkUrl) { progress ->
-                    updateState = updateState.copy(downloadProgress = progress)
-                }
-                updateState = updateState.copy(
-                    isDownloading = false,
-                    downloadProgress = 1f,
-                    statusMessage = "İndirme tamamlandı, kurulum ekranı açılıyor.",
-                )
-                when (updater.installApk(apkFile)) {
-                    InstallResult.Launched -> Unit
-                    InstallResult.NeedsPermission -> {
-                        updateState = updateState.copy(
-                            statusMessage = "Devam etmek için bilinmeyen uygulama kurma iznini açıp tekrar dokun.",
-                        )
-                        snackbarHostState.showSnackbar(
-                            "Lütfen açılan ekrandan Telkit için yükleme iznini açıp tekrar dene.",
-                        )
-                    }
-                }
-            } catch (e: Exception) {
-                val msg = e.localizedMessage?.takeIf { it.isNotBlank() } ?: "İndirme başarısız oldu."
-                updateState = updateState.copy(
-                    isDownloading = false,
-                    errorMessage = msg,
-                )
-                snackbarHostState.showSnackbar("Hata: $msg")
             }
         }
     }
@@ -257,16 +233,7 @@ fun TelkitApp(
                         books = books,
                         isImporting = isImporting,
                         onAddBookClick = {
-                            openDocumentLauncher.launch(
-                                arrayOf(
-                                    "application/epub+zip",
-                                    "application/pdf",
-                                    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                    "text/plain",
-                                    "text/markdown",
-                                    "*/*",
-                                ),
-                            )
+                            openDocumentLauncher.launch(arrayOf("*/*"))
                         },
                         onBookClick = { book ->
                             navController.navigate("reader/${book.id}")
@@ -290,7 +257,7 @@ fun TelkitApp(
                         updateState = updateState,
                         onThemeModeChange = onThemeModeChange,
                         onCheckUpdatesClick = { runUpdateCheck(manual = true) },
-                        onDownloadAndInstallClick = { info -> startDownloadAndInstall(info) },
+                        onDownloadClick = { info -> updater.openUpdateInBrowser(info) },
                     )
                 }
                 composable(

@@ -18,6 +18,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 import java.util.UUID
+import java.util.zip.ZipFile
 import kotlin.math.abs
 
 class BookRepository(private val context: Context) {
@@ -31,50 +32,101 @@ class BookRepository(private val context: Context) {
 
     suspend fun importBook(uri: Uri): Result<BookEntity> = withContext(Dispatchers.IO) {
         runCatching {
-            val displayName = resolveDisplayName(uri) ?: "Kitap.txt"
-            val format = BookFormat.fromFileName(displayName)
-                ?: throw IllegalArgumentException(
-                    "Desteklenmeyen dosya türü: $displayName. Lütfen EPUB, PDF, DOCX veya TXT dosyası seç.",
-                )
-
+            val displayName = resolveDisplayName(uri) ?: "Kitap"
             val booksDir = File(context.filesDir, "books").apply { mkdirs() }
             val coversDir = File(context.filesDir, "covers").apply { mkdirs() }
-            val targetFile = File(booksDir, "${UUID.randomUUID()}.${format.extension}")
+            val tempFile = File(booksDir, "${UUID.randomUUID()}.tmp")
 
-            context.contentResolver.openInputStream(uri)?.use { input ->
-                FileOutputStream(targetFile).use { output ->
-                    input.copyTo(output)
+            try {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(tempFile).use { output ->
+                        input.copyTo(output)
+                    }
+                } ?: throw IllegalStateException("Dosya okunamadı.")
+
+                val mimeType = runCatching { context.contentResolver.getType(uri) }.getOrNull()
+                val format = BookFormat.fromFileName(displayName)
+                    ?: BookFormat.fromMimeType(mimeType)
+                    ?: detectFormatFromFile(tempFile)
+                    ?: throw IllegalArgumentException(
+                        "Desteklenmeyen dosya türü: $displayName. Lütfen EPUB, PDF, DOCX veya TXT dosyası seç.",
+                    )
+
+                val targetFile = File(booksDir, "${UUID.randomUUID()}.${format.extension}")
+                if (!tempFile.renameTo(targetFile)) {
+                    tempFile.copyTo(targetFile, overwrite = true)
+                    tempFile.delete()
                 }
-            } ?: throw IllegalStateException("Dosya okunamadı.")
 
-            val fallbackTitle = displayName.substringBeforeLast('.').ifBlank { "Adsız Kitap" }
-            val parsed = try {
-                BookParserFactory.forFormat(format).parse(targetFile, fallbackTitle)
-            } catch (e: Exception) {
-                targetFile.delete()
-                throw IllegalStateException(
-                    "Kitap ayrıştırılamadı: ${e.localizedMessage ?: "Bilinmeyen hata"}",
-                    e,
+                val fallbackTitle = displayName.substringBeforeLast('.').ifBlank { "Adsız Kitap" }
+                val parsed = try {
+                    BookParserFactory.forFormat(format).parse(targetFile, fallbackTitle)
+                } catch (e: Exception) {
+                    targetFile.delete()
+                    throw IllegalStateException(
+                        "Kitap ayrıştırılamadı: ${e.localizedMessage ?: "Bilinmeyen hata"}",
+                        e,
+                    )
+                }
+
+                val coverPath = saveCoverIfAvailable(coversDir, targetFile, format, parsed.coverBytes)
+                val colorIndex = abs(parsed.title.hashCode()) % COVER_PALETTE_COUNT
+
+                val entity = BookEntity(
+                    title = parsed.title,
+                    author = parsed.author,
+                    format = format.name,
+                    filePath = targetFile.absolutePath,
+                    coverPath = coverPath,
+                    coverColorIndex = colorIndex,
+                    totalChapters = parsed.chapters.size.coerceAtLeast(1),
+                    fileSizeBytes = targetFile.length(),
+                    addedAt = System.currentTimeMillis(),
                 )
+                val id = bookDao.insertBook(entity)
+                entity.copy(id = id)
+            } finally {
+                if (tempFile.exists()) tempFile.delete()
             }
-
-            val coverPath = saveCoverIfAvailable(coversDir, targetFile, format, parsed.coverBytes)
-            val colorIndex = abs(parsed.title.hashCode()) % COVER_PALETTE_COUNT
-
-            val entity = BookEntity(
-                title = parsed.title,
-                author = parsed.author,
-                format = format.name,
-                filePath = targetFile.absolutePath,
-                coverPath = coverPath,
-                coverColorIndex = colorIndex,
-                totalChapters = parsed.chapters.size.coerceAtLeast(1),
-                fileSizeBytes = targetFile.length(),
-                addedAt = System.currentTimeMillis(),
-            )
-            val id = bookDao.insertBook(entity)
-            entity.copy(id = id)
         }
+    }
+
+    private fun detectFormatFromFile(file: File): BookFormat? {
+        if (!file.exists() || file.length() == 0L) return null
+        val header = ByteArray(8)
+        val read = runCatching { file.inputStream().use { it.read(header) } }.getOrDefault(0)
+        if (read >= 4 &&
+            header[0] == '%'.code.toByte() &&
+            header[1] == 'P'.code.toByte() &&
+            header[2] == 'D'.code.toByte() &&
+            header[3] == 'F'.code.toByte()
+        ) {
+            return BookFormat.PDF
+        }
+        if (read >= 4 &&
+            header[0] == 'P'.code.toByte() &&
+            header[1] == 'K'.code.toByte() &&
+            header[2] == 0x03.toByte() &&
+            header[3] == 0x04.toByte()
+        ) {
+            return runCatching {
+                ZipFile(file).use { zip ->
+                    when {
+                        zip.getEntry("META-INF/container.xml") != null -> BookFormat.EPUB
+                        zip.getEntry("word/document.xml") != null -> BookFormat.DOCX
+                        else -> null
+                    }
+                }
+            }.getOrNull()
+        }
+        // Check if file looks like plain text (no NUL bytes in first 2 KB)
+        val sampleSize = minOf(file.length(), 2048L).toInt()
+        val sample = ByteArray(sampleSize)
+        val sampleRead = runCatching { file.inputStream().use { it.read(sample) } }.getOrDefault(0)
+        if (sampleRead > 0 && sample.take(sampleRead).none { it == 0.toByte() }) {
+            return BookFormat.TXT
+        }
+        return null
     }
 
     suspend fun loadParsedBook(book: BookEntity): Result<ParsedBook> = withContext(Dispatchers.IO) {

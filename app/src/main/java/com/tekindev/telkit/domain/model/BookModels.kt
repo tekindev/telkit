@@ -22,6 +22,17 @@ enum class BookFormat(
             }
         }
 
+        fun fromMimeType(mimeType: String?): BookFormat? {
+            val clean = mimeType?.substringBefore(';')?.trim()?.lowercase() ?: return null
+            return when (clean) {
+                "application/epub+zip" -> EPUB
+                "application/pdf" -> PDF
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> DOCX
+                "text/plain", "text/markdown", "text/x-markdown" -> TXT
+                else -> null
+            }
+        }
+
         fun fromStorageName(value: String): BookFormat =
             entries.firstOrNull { it.name == value } ?: TXT
     }

@@ -27,7 +27,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoStories
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Code
-import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
@@ -35,7 +35,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeTopAppBar
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -64,8 +63,6 @@ import com.tekindev.telkit.ui.theme.colorSchemeFor
 
 data class UpdateUiState(
     val isChecking: Boolean = false,
-    val isDownloading: Boolean = false,
-    val downloadProgress: Float = 0f,
     val availableUpdate: UpdateInfo? = null,
     val statusMessage: String? = null,
     val errorMessage: String? = null,
@@ -78,7 +75,7 @@ fun SettingsScreen(
     updateState: UpdateUiState,
     onThemeModeChange: (AppThemeMode) -> Unit,
     onCheckUpdatesClick: () -> Unit,
-    onDownloadAndInstallClick: (UpdateInfo) -> Unit,
+    onDownloadClick: (UpdateInfo) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val scrollBehavior = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
@@ -178,7 +175,7 @@ fun SettingsScreen(
                 UpdateSectionContent(
                     updateState = updateState,
                     onCheckUpdatesClick = onCheckUpdatesClick,
-                    onDownloadAndInstallClick = onDownloadAndInstallClick,
+                    onDownloadClick = onDownloadClick,
                 )
             }
 
@@ -432,7 +429,7 @@ private fun LiveBookPreviewCard(themeMode: AppThemeMode) {
 private fun UpdateSectionContent(
     updateState: UpdateUiState,
     onCheckUpdatesClick: () -> Unit,
-    onDownloadAndInstallClick: (UpdateInfo) -> Unit,
+    onDownloadClick: (UpdateInfo) -> Unit,
 ) {
     val available = updateState.availableUpdate
 
@@ -496,45 +493,27 @@ private fun UpdateSectionContent(
                         )
                     }
 
-                    if (updateState.isDownloading) {
-                        val percent = (updateState.downloadProgress * 100).toInt()
-                        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            LinearProgressIndicator(
-                                progress = { updateState.downloadProgress },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(8.dp)
-                                    .clip(CircleShape),
-                            )
-                            Text(
-                                text = "İndiriliyor… %$percent",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                        }
-                    } else {
-                        Button(
-                            onClick = { onDownloadAndInstallClick(available) },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .semantics {
-                                    contentDescription =
-                                        "Telkit ${available.versionName} sürümünü indir ve kur"
-                                },
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Download,
-                                contentDescription = null,
-                                modifier = Modifier.size(18.dp),
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Güncellemeyi İndir ve Kur",
-                                style = MaterialTheme.typography.labelLarge,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                        }
+                    Button(
+                        onClick = { onDownloadClick(available) },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .semantics {
+                                contentDescription =
+                                    "Telkit ${available.versionName} sürümünü tarayıcıda indir"
+                            },
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.OpenInBrowser,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Tarayıcıda İndir",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                        )
                     }
                 }
             }
@@ -555,7 +534,7 @@ private fun UpdateSectionContent(
 
         OutlinedButton(
             onClick = onCheckUpdatesClick,
-            enabled = !updateState.isChecking && !updateState.isDownloading,
+            enabled = !updateState.isChecking,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp)

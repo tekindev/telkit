@@ -1,6 +1,8 @@
 package com.tekindev.telkit
 
+import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -14,12 +16,16 @@ import com.tekindev.telkit.data.preferences.ThemePreferences
 import com.tekindev.telkit.ui.TelkitApp
 import com.tekindev.telkit.ui.theme.AppThemeMode
 import com.tekindev.telkit.ui.theme.TelkitTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private val incomingBookUri = MutableStateFlow<Uri?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        captureIncomingBookUri(intent)
 
         val themePreferences = ThemePreferences(applicationContext)
 
@@ -27,6 +33,7 @@ class MainActivity : ComponentActivity() {
             val themeMode by themePreferences.themeMode.collectAsStateWithLifecycle(
                 initialValue = AppThemeMode.LIGHT,
             )
+            val pendingUri by incomingBookUri.collectAsStateWithLifecycle()
 
             DisposableEffect(themeMode) {
                 val useDarkIcons =
@@ -46,12 +53,28 @@ class MainActivity : ComponentActivity() {
             TelkitTheme(themeMode = themeMode) {
                 TelkitApp(
                     themeMode = themeMode,
+                    incomingBookUri = pendingUri,
+                    onIncomingBookUriConsumed = { incomingBookUri.value = null },
                     onThemeModeChange = { newMode ->
                         lifecycleScope.launch {
                             themePreferences.setThemeMode(newMode)
                         }
                     },
                 )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureIncomingBookUri(intent)
+    }
+
+    private fun captureIncomingBookUri(intent: Intent?) {
+        if (intent?.action == Intent.ACTION_VIEW) {
+            intent.data?.let { uri ->
+                incomingBookUri.value = uri
             }
         }
     }

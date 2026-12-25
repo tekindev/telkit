@@ -74,16 +74,20 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextIndent
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.tekindev.telkit.data.local.BookEntity
 import com.tekindev.telkit.data.preferences.ReaderFontFamily
+import com.tekindev.telkit.data.preferences.ReaderFontWeight
 import com.tekindev.telkit.data.preferences.ReaderPreferences
 import com.tekindev.telkit.data.preferences.ReaderSettings
+import com.tekindev.telkit.data.preferences.ReaderTextAlign
 import com.tekindev.telkit.data.preferences.ReadingMode
 import com.tekindev.telkit.data.repository.BookRepository
 import com.tekindev.telkit.domain.model.BookFormat
@@ -318,7 +322,7 @@ fun ReaderScreen(
                                 .size(48.dp)
                                 .semantics {
                                     contentDescription = if (pdfOriginalMode) {
-                                        "Erişilebilir metin moduna geç"
+                                        "Metin moduna geç"
                                     } else {
                                         "Orijinal PDF sayfa moduna geç"
                                     }
@@ -500,7 +504,7 @@ fun ReaderScreen(
                                 horizontal = settings.horizontalMarginDp.dp,
                                 vertical = 22.dp,
                             ),
-                            verticalArrangement = Arrangement.spacedBy(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(settings.paragraphSpacingDp.dp),
                             modifier = Modifier.fillMaxSize(),
                         ) {
                             items(items = chapter.blocks) { block ->
@@ -604,8 +608,11 @@ fun ReaderScreen(
             onDismiss = { showSettingsSheet = false },
             onFontSizeChange = { sp -> scope.launch { readerPreferences.setFontSize(sp) } },
             onLineHeightChange = { lh -> scope.launch { readerPreferences.setLineHeight(lh) } },
+            onParagraphSpacingChange = { dp -> scope.launch { readerPreferences.setParagraphSpacing(dp) } },
             onMarginChange = { dp -> scope.launch { readerPreferences.setHorizontalMargin(dp) } },
             onFontFamilyChange = { fam -> scope.launch { readerPreferences.setFontFamily(fam) } },
+            onFontWeightChange = { w -> scope.launch { readerPreferences.setFontWeight(w) } },
+            onTextAlignChange = { a -> scope.launch { readerPreferences.setTextAlign(a) } },
             onReadingModeChange = { mode -> scope.launch { readerPreferences.setReadingMode(mode) } },
             onThemeModeChange = onThemeModeChange,
         )
@@ -647,7 +654,7 @@ private fun PagedBookLeaf(
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
                 .padding(vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            verticalArrangement = Arrangement.spacedBy(settings.paragraphSpacingDp.dp),
         ) {
             page.blocks.forEach { indexed ->
                 ReaderBlockView(block = indexed.block, settings = settings)
@@ -821,8 +828,11 @@ private fun ReaderSettingsSheet(
     onDismiss: () -> Unit,
     onFontSizeChange: (Float) -> Unit,
     onLineHeightChange: (Float) -> Unit,
+    onParagraphSpacingChange: (Int) -> Unit,
     onMarginChange: (Int) -> Unit,
     onFontFamilyChange: (ReaderFontFamily) -> Unit,
+    onFontWeightChange: (ReaderFontWeight) -> Unit,
+    onTextAlignChange: (ReaderTextAlign) -> Unit,
     onReadingModeChange: (ReadingMode) -> Unit,
     onThemeModeChange: (AppThemeMode) -> Unit,
 ) {
@@ -958,18 +968,86 @@ private fun ReaderSettingsSheet(
                     )
                 }
 
+                // Paragraph Spacing
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "Paragraf Boşluğu",
+                            style = MaterialTheme.typography.titleMedium,
+                        )
+                        Text(
+                            text = "${settings.paragraphSpacingDp} dp",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                    Slider(
+                        value = settings.paragraphSpacingDp.toFloat(),
+                        onValueChange = { onParagraphSpacingChange(it.roundToInt()) },
+                        valueRange = ReaderPreferences.MIN_PARAGRAPH_SPACING.toFloat()..
+                            ReaderPreferences.MAX_PARAGRAPH_SPACING.toFloat(),
+                    )
+                }
+
                 // Font Family
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
                         text = "Yazı Tipi",
                         style = MaterialTheme.typography.titleMedium,
                     )
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
                         ReaderFontFamily.entries.forEach { family ->
                             FilterChip(
                                 selected = family == settings.fontFamily,
                                 onClick = { onFontFamilyChange(family) },
                                 label = { Text(family.displayName) },
+                            )
+                        }
+                    }
+                }
+
+                // Font Weight
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Yazı Kalınlığı",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ReaderFontWeight.entries.forEach { weight ->
+                            FilterChip(
+                                selected = weight == settings.fontWeight,
+                                onClick = { onFontWeightChange(weight) },
+                                label = { Text(weight.displayName) },
+                            )
+                        }
+                    }
+                }
+
+                // Text Align
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Metin Hizalama",
+                        style = MaterialTheme.typography.titleMedium,
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        ReaderTextAlign.entries.forEach { align ->
+                            FilterChip(
+                                selected = align == settings.textAlign,
+                                onClick = { onTextAlignChange(align) },
+                                label = { Text(align.displayName) },
                             )
                         }
                     }
@@ -1006,6 +1084,7 @@ private fun ReaderBlockView(
     val bodyFontSize = settings.fontSizeSp.sp
     val bodyLineHeight = (settings.fontSizeSp * settings.lineHeightMultiplier).sp
     val fontFamily = settings.fontFamily.composeFont
+    val letterSpacing = settings.letterSpacingSp.sp
 
     when (block) {
         is ContentBlock.Heading -> {
@@ -1020,6 +1099,7 @@ private fun ReaderBlockView(
                 fontWeight = FontWeight.Bold,
                 fontSize = headingSize,
                 lineHeight = headingSize * 1.28f,
+                letterSpacing = letterSpacing,
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1030,10 +1110,20 @@ private fun ReaderBlockView(
         is ContentBlock.Paragraph -> {
             Text(
                 text = block.text,
-                fontFamily = fontFamily,
-                fontSize = bodyFontSize,
-                lineHeight = bodyLineHeight,
-                color = MaterialTheme.colorScheme.onBackground,
+                style = TextStyle(
+                    fontFamily = fontFamily,
+                    fontWeight = settings.fontWeight.composeWeight,
+                    fontSize = bodyFontSize,
+                    lineHeight = bodyLineHeight,
+                    letterSpacing = letterSpacing,
+                    textAlign = settings.textAlign.composeAlign,
+                    textIndent = if (settings.firstLineIndent) {
+                        TextIndent(firstLine = (settings.fontSizeSp * 1.4f).sp)
+                    } else {
+                        TextIndent.None
+                    },
+                    color = MaterialTheme.colorScheme.onBackground,
+                ),
                 modifier = Modifier.fillMaxWidth(),
             )
         }
@@ -1059,11 +1149,16 @@ private fun ReaderBlockView(
                     )
                     Text(
                         text = block.text,
-                        fontFamily = fontFamily,
-                        fontStyle = FontStyle.Italic,
-                        fontSize = (settings.fontSizeSp - 1f).coerceAtLeast(13f).sp,
-                        lineHeight = ((settings.fontSizeSp - 1f).coerceAtLeast(13f) * settings.lineHeightMultiplier).sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = TextStyle(
+                            fontFamily = fontFamily,
+                            fontWeight = settings.fontWeight.composeWeight,
+                            fontStyle = FontStyle.Italic,
+                            fontSize = (settings.fontSizeSp - 1f).coerceAtLeast(11f).sp,
+                            lineHeight = ((settings.fontSizeSp - 1f).coerceAtLeast(11f) * settings.lineHeightMultiplier).sp,
+                            letterSpacing = letterSpacing,
+                            textAlign = settings.textAlign.composeAlign,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        ),
                         modifier = Modifier.weight(1f),
                     )
                 }

@@ -24,6 +24,7 @@ import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SystemUpdate
+import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -51,13 +52,17 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.tekindev.telkit.BuildConfig
+import com.tekindev.telkit.data.preferences.ReaderSettings
 import com.tekindev.telkit.ui.theme.AppThemeMode
+import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     themeMode: AppThemeMode,
+    readerSettings: ReaderSettings,
     onOpenThemesClick: () -> Unit,
+    onOpenTypographyClick: () -> Unit,
     onOpenGitHubReleasesClick: () -> Unit,
     onOpenGitHubRepoClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -105,6 +110,15 @@ fun SettingsScreen(
                 onClick = onOpenThemesClick,
             )
 
+            val typographySummary = "${readerSettings.fontSizeSp.roundToInt()} pt • ${readerSettings.fontFamily.displayName} • ${"%.1f".format(readerSettings.lineHeightMultiplier)}× satır"
+            SettingsMenuCard(
+                icon = Icons.Rounded.TextFields,
+                title = "Yazı Ayarları",
+                subtitle = typographySummary,
+                accessibilityLabel = "Yazı Ayarları. $typographySummary. Açmak için dokun.",
+                onClick = onOpenTypographyClick,
+            )
+
             SettingsMenuCard(
                 icon = Icons.Rounded.SystemUpdate,
                 title = "Güncellemeler (GitHub)",
@@ -117,7 +131,7 @@ fun SettingsScreen(
             SettingsMenuCard(
                 icon = Icons.Rounded.Code,
                 title = "Hakkında",
-                subtitle = "Açık kaynaklı, sıfır izinli ve erişilebilir kitap okuyucu",
+                subtitle = "Açık kaynaklı, çevrimdışı kitap okuyucu",
                 accessibilityLabel = "Telkit hakkında bilgi al",
                 onClick = { showAboutDialog = true },
             )

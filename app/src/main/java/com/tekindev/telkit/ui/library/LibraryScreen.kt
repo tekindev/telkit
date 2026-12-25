@@ -643,8 +643,8 @@ private fun EmptyLibraryContent() {
 
         FeatureHighlightCard(
             icon = Icons.Rounded.AutoStories,
-            title = "Erişilebilir Okuma Deneyimi",
-            body = "Tüm kitaplar başlık ve paragraf yapısıyla sunulur; ekran okuyucu (TalkBack), tema ve yazı boyutu ayarları doğrudan kitabın içine uygulanır.",
+            title = "Konforlu Okuma Deneyimi",
+            body = "Tüm kitaplar başlık ve paragraf düzeniyle sunulur; tema, yazı tipi ve sayfa ayarları doğrudan kitabın içine uygulanır.",
         )
 
         FeatureHighlightCard(
@@ -694,7 +694,7 @@ private fun EditorialHeroCard() {
             Spacer(modifier = Modifier.height(10.dp))
 
             Text(
-                text = "Kitaplarını ekleyerek göz yormayan temalarla ve tam TalkBack uyumuyla okumaya başlayabilirsin.",
+                text = "Kitaplarını ekleyerek göz yormayan temalar ve özelleştirilebilir yazı ayarlarıyla okumaya başlayabilirsin.",
                 style = MaterialTheme.typography.bodyLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,

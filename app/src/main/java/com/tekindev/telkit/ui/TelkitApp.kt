@@ -35,11 +35,13 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.tekindev.telkit.data.preferences.ReaderPreferences
+import com.tekindev.telkit.data.preferences.ReaderSettings
 import com.tekindev.telkit.data.repository.BookRepository
 import com.tekindev.telkit.ui.library.LibraryScreen
 import com.tekindev.telkit.ui.reader.ReaderScreen
 import com.tekindev.telkit.ui.settings.SettingsScreen
 import com.tekindev.telkit.ui.settings.ThemeSettingsScreen
+import com.tekindev.telkit.ui.settings.TypographySettingsScreen
 import com.tekindev.telkit.ui.theme.AppThemeMode
 import kotlinx.coroutines.launch
 
@@ -53,6 +55,7 @@ private enum class TopLevelDestination(
 }
 
 private const val THEME_SETTINGS_ROUTE = "settings/theme"
+private const val TYPOGRAPHY_SETTINGS_ROUTE = "settings/typography"
 private const val READER_ROUTE = "reader/{bookId}"
 private const val GITHUB_REPO_URL = "https://github.com/tekindev/telkit"
 private const val GITHUB_RELEASES_URL = "https://github.com/tekindev/telkit/releases/latest"
@@ -67,6 +70,9 @@ fun TelkitApp(
     val context = LocalContext.current
     val bookRepository = remember(context) { BookRepository(context.applicationContext) }
     val readerPreferences = remember(context) { ReaderPreferences(context.applicationContext) }
+    val readerSettings by readerPreferences.settings.collectAsStateWithLifecycle(
+        initialValue = ReaderSettings(),
+    )
     val books by bookRepository.observeBooks().collectAsStateWithLifecycle(initialValue = emptyList())
 
     var isImporting by remember { mutableStateOf(false) }
@@ -200,8 +206,12 @@ fun TelkitApp(
                 composable(TopLevelDestination.SETTINGS.route) {
                     SettingsScreen(
                         themeMode = themeMode,
+                        readerSettings = readerSettings,
                         onOpenThemesClick = {
                             navController.navigate(THEME_SETTINGS_ROUTE)
+                        },
+                        onOpenTypographyClick = {
+                            navController.navigate(TYPOGRAPHY_SETTINGS_ROUTE)
                         },
                         onOpenGitHubReleasesClick = {
                             openExternalUrl(GITHUB_RELEASES_URL)
@@ -215,6 +225,23 @@ fun TelkitApp(
                     ThemeSettingsScreen(
                         themeMode = themeMode,
                         onThemeModeChange = onThemeModeChange,
+                        onBackClick = { navController.popBackStack() },
+                    )
+                }
+                composable(TYPOGRAPHY_SETTINGS_ROUTE) {
+                    TypographySettingsScreen(
+                        settings = readerSettings,
+                        onFontSizeChange = { sp -> scope.launch { readerPreferences.setFontSize(sp) } },
+                        onLineHeightChange = { lh -> scope.launch { readerPreferences.setLineHeight(lh) } },
+                        onParagraphSpacingChange = { dp -> scope.launch { readerPreferences.setParagraphSpacing(dp) } },
+                        onLetterSpacingChange = { sp -> scope.launch { readerPreferences.setLetterSpacing(sp) } },
+                        onMarginChange = { dp -> scope.launch { readerPreferences.setHorizontalMargin(dp) } },
+                        onFontFamilyChange = { fam -> scope.launch { readerPreferences.setFontFamily(fam) } },
+                        onFontWeightChange = { w -> scope.launch { readerPreferences.setFontWeight(w) } },
+                        onTextAlignChange = { a -> scope.launch { readerPreferences.setTextAlign(a) } },
+                        onFirstLineIndentChange = { v -> scope.launch { readerPreferences.setFirstLineIndent(v) } },
+                        onReadingModeChange = { m -> scope.launch { readerPreferences.setReadingMode(m) } },
+                        onResetClick = { scope.launch { readerPreferences.resetToDefaults() } },
                         onBackClick = { navController.popBackStack() },
                     )
                 }

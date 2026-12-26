@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Code
@@ -80,6 +81,7 @@ fun SettingsScreen(
     onOpenTtsClick: () -> Unit,
     onOpenStatsClick: () -> Unit,
     onOpenGitHubReleasesClick: () -> Unit,
+    onOpenBackupClick: () -> Unit,
     onOpenErrorLogPreviewClick: () -> Unit,
     onDismissErrorLogPreview: () -> Unit,
     onConfirmSendErrorLogClick: () -> Unit,
@@ -164,6 +166,14 @@ fun SettingsScreen(
                 accessibilityLabel = "GitHub üzerinde güncellemeleri kontrol et. Yüklü sürüm ${BuildConfig.VERSION_NAME}.",
                 trailingIcon = Icons.Rounded.OpenInBrowser,
                 onClick = onOpenGitHubReleasesClick,
+            )
+
+            SettingsMenuCard(
+                icon = Icons.Rounded.Backup,
+                title = "Yedekleme ve Geri Yükleme",
+                subtitle = "Google Drive / Cihaz • Taslaklar, kapaklar ve notlar",
+                accessibilityLabel = "Yedekleme ve geri yükleme. Google Drive veya cihaza tam yedek oluştur ya da yedekten geri yükle.",
+                onClick = onOpenBackupClick,
             )
 
             SettingsMenuCard(

@@ -27,6 +27,9 @@ interface AnnotationDao {
     )
     suspend fun getAnnotationsOnce(bookId: Long): List<AnnotationEntity>
 
+    @Query("SELECT * FROM annotations ORDER BY bookId ASC, chapterIndex ASC, blockIndex ASC")
+    suspend fun getAllAnnotationsOnce(): List<AnnotationEntity>
+
     @Insert
     suspend fun insertAnnotation(annotation: AnnotationEntity): Long
 

@@ -178,15 +178,19 @@ fun BookCoverCard(
                         verticalArrangement = Arrangement.SpaceBetween,
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End,
-                        ) {
-                            FormatBadge(
-                                label = formatLabel,
-                                containerColor = palette.onCover.copy(alpha = 0.16f),
-                                contentColor = palette.onCover,
-                            )
+                        if (showFormatBadge) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                            ) {
+                                FormatBadge(
+                                    label = formatLabel,
+                                    containerColor = palette.onCover.copy(alpha = 0.16f),
+                                    contentColor = palette.onCover,
+                                )
+                            }
+                        } else {
+                            Box(modifier = Modifier.height(2.dp))
                         }
 
                         Column(
@@ -251,6 +255,8 @@ private fun FormatBadge(
             style = MaterialTheme.typography.labelMedium,
             fontWeight = FontWeight.SemiBold,
             color = contentColor,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
         )
     }

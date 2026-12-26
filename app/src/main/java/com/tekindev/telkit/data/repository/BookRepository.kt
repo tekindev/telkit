@@ -178,67 +178,95 @@ class BookRepository(private val context: Context) {
                 }
 
                 val mimeType = runCatching { context.contentResolver.getType(uri) }.getOrNull()
-                val format = BookFormat.fromFileName(displayName)
-                    ?: BookFormat.fromMimeType(mimeType)
-                    ?: detectFormatFromFile(tempFile)
-                    ?: run {
-                        AppErrorLogger.warn(
-                            tag = "IMPORT",
-                            message = "Desteklenmeyen dosya türü (mime=${mimeType ?: "yok"}, boyut=${tempFile.length()} B)",
-                        )
-                        throw IllegalArgumentException(
-                            "Desteklenmeyen dosya türü: $displayName. Lütfen EPUB, PDF, DOCX veya TXT dosyası seç.",
-                        )
-                    }
-
-                val targetFile = File(booksDir, "${UUID.randomUUID()}.${format.extension}")
-                if (!tempFile.renameTo(targetFile)) {
-                    tempFile.copyTo(targetFile, overwrite = true)
-                    tempFile.delete()
-                }
-
-                val fallbackTitle = displayName
-                    .substringBeforeLast('.')
-                    .replace('_', ' ')
-                    .replace(Regex("\\s+"), " ")
-                    .trim()
-                    .ifBlank { "Adsız Kitap" }
-                val parsed = try {
-                    BookParserFactory.forFormat(format).parse(targetFile, fallbackTitle)
-                } catch (e: Exception) {
-                    AppErrorLogger.error(
-                        tag = "PARSER",
-                        message = "Kitap ayrıştırma hatası (format=${format.name}, boyut=${targetFile.length()} B)",
-                        throwable = e,
-                    )
-                    targetFile.delete()
-                    throw IllegalStateException(
-                        "Kitap ayrıştırılamadı: ${e.localizedMessage ?: "Bilinmeyen hata"}",
-                        e,
-                    )
-                }
-
-                val coverPath = saveCoverIfAvailable(coversDir, targetFile, format, parsed.coverBytes)
-                val colorIndex = abs(parsed.title.hashCode()) % COVER_PALETTE_COUNT
-
-                val entity = BookEntity(
-                    title = parsed.title,
-                    author = parsed.author,
-                    format = format.name,
-                    filePath = targetFile.absolutePath,
-                    coverPath = coverPath,
-                    coverColorIndex = colorIndex,
-                    totalChapters = parsed.chapters.size.coerceAtLeast(1),
-                    fileSizeBytes = targetFile.length(),
-                    addedAt = System.currentTimeMillis(),
-                )
-                val id = bookDao.insertBook(entity)
-                ParsedBookCache.save(context.filesDir, id, parsed)
-                entity.copy(id = id)
+                importFromTempFile(tempFile, displayName, mimeType, booksDir, coversDir)
             } finally {
                 if (tempFile.exists()) tempFile.delete()
             }
         }
+    }
+
+    suspend fun importLocalFile(sourceFile: File, displayName: String): Result<BookEntity> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (!sourceFile.exists() || sourceFile.length() == 0L) {
+                    throw IllegalArgumentException("Oluşturulan kitap dosyası boş görünüyor.")
+                }
+                val booksDir = File(context.filesDir, "books").apply { mkdirs() }
+                val coversDir = File(context.filesDir, "covers").apply { mkdirs() }
+                val tempFile = File(booksDir, "${UUID.randomUUID()}.tmp")
+                try {
+                    sourceFile.copyTo(tempFile, overwrite = true)
+                    importFromTempFile(tempFile, displayName, mimeType = null, booksDir = booksDir, coversDir = coversDir)
+                } finally {
+                    if (tempFile.exists()) tempFile.delete()
+                }
+            }
+        }
+
+    private suspend fun importFromTempFile(
+        tempFile: File,
+        displayName: String,
+        mimeType: String?,
+        booksDir: File,
+        coversDir: File,
+    ): BookEntity {
+        val format = BookFormat.fromFileName(displayName)
+            ?: BookFormat.fromMimeType(mimeType)
+            ?: detectFormatFromFile(tempFile)
+            ?: run {
+                AppErrorLogger.warn(
+                    tag = "IMPORT",
+                    message = "Desteklenmeyen dosya türü (mime=${mimeType ?: "yok"}, boyut=${tempFile.length()} B)",
+                )
+                throw IllegalArgumentException(
+                    "Desteklenmeyen dosya türü: $displayName. Lütfen EPUB, PDF, DOCX veya TXT dosyası seç.",
+                )
+            }
+
+        val targetFile = File(booksDir, "${UUID.randomUUID()}.${format.extension}")
+        if (!tempFile.renameTo(targetFile)) {
+            tempFile.copyTo(targetFile, overwrite = true)
+            tempFile.delete()
+        }
+
+        val fallbackTitle = displayName
+            .substringBeforeLast('.')
+            .replace('_', ' ')
+            .replace(Regex("\\s+"), " ")
+            .trim()
+            .ifBlank { "Adsız Kitap" }
+        val parsed = try {
+            BookParserFactory.forFormat(format).parse(targetFile, fallbackTitle)
+        } catch (e: Exception) {
+            AppErrorLogger.error(
+                tag = "PARSER",
+                message = "Kitap ayrıştırma hatası (format=${format.name}, boyut=${targetFile.length()} B)",
+                throwable = e,
+            )
+            targetFile.delete()
+            throw IllegalStateException(
+                "Kitap ayrıştırılamadı: ${e.localizedMessage ?: "Bilinmeyen hata"}",
+                e,
+            )
+        }
+
+        val coverPath = saveCoverIfAvailable(coversDir, targetFile, format, parsed.coverBytes)
+        val colorIndex = abs(parsed.title.hashCode()) % COVER_PALETTE_COUNT
+
+        val entity = BookEntity(
+            title = parsed.title,
+            author = parsed.author,
+            format = format.name,
+            filePath = targetFile.absolutePath,
+            coverPath = coverPath,
+            coverColorIndex = colorIndex,
+            totalChapters = parsed.chapters.size.coerceAtLeast(1),
+            fileSizeBytes = targetFile.length(),
+            addedAt = System.currentTimeMillis(),
+        )
+        val id = bookDao.insertBook(entity)
+        ParsedBookCache.save(context.filesDir, id, parsed)
+        return entity.copy(id = id)
     }
 
     private fun detectFormatFromFile(file: File): BookFormat? {

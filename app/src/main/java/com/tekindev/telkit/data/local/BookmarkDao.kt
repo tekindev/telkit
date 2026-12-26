@@ -26,6 +26,9 @@ interface BookmarkDao {
     )
     suspend fun getBookmarksOnce(bookId: Long): List<BookmarkEntity>
 
+    @Query("SELECT * FROM bookmarks ORDER BY bookId ASC, chapterIndex ASC, blockIndex ASC")
+    suspend fun getAllBookmarksOnce(): List<BookmarkEntity>
+
     @Insert
     suspend fun insertBookmark(bookmark: BookmarkEntity): Long
 

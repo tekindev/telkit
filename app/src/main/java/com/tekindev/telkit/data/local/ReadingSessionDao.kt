@@ -10,6 +10,9 @@ interface ReadingSessionDao {
     @Query("SELECT * FROM reading_sessions ORDER BY dateIso DESC")
     fun observeAllSessions(): Flow<List<ReadingSessionEntity>>
 
+    @Query("SELECT * FROM reading_sessions ORDER BY bookId ASC, dateIso ASC")
+    suspend fun getAllSessionsOnce(): List<ReadingSessionEntity>
+
     @Query("SELECT * FROM reading_sessions WHERE bookId = :bookId AND dateIso = :dateIso LIMIT 1")
     suspend fun getSession(bookId: Long, dateIso: String): ReadingSessionEntity?
 

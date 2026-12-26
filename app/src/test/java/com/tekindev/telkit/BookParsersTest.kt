@@ -165,6 +165,63 @@ class BookParsersTest {
         assertTrue(parsed.chapters[0].blocks.contains(ContentBlock.Quote("Kitaplar zamana direnir.")))
     }
 
+    @Test
+    fun epubParserAcceptsEpub2DoctypeDeclarations() {
+        val file = tempFolder.newFile("epub2.epub")
+        ZipOutputStream(FileOutputStream(file)).use { zip ->
+            zip.addText(
+                "META-INF/container.xml",
+                """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <!DOCTYPE container PUBLIC "-//W3C//DTD XHTML 1.1//EN" "http://www.w3.org/TR/xhtml11/DTD/xhtml11.dtd">
+                <container version="1.0" xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+                    <rootfiles>
+                        <rootfile full-path="OEBPS/content.opf" media-type="application/oebps-package+xml"/>
+                    </rootfiles>
+                </container>
+                """.trimIndent(),
+            )
+            zip.addText(
+                "OEBPS/content.opf",
+                """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <!DOCTYPE package [<!ELEMENT package ANY>]>
+                <package xmlns="http://www.idpf.org/2007/opf" version="2.0">
+                    <metadata xmlns:dc="http://purl.org/dc/elements/1.1/">
+                        <dc:title>EPUB 2 Test</dc:title>
+                        <dc:creator>Yazar</dc:creator>
+                    </metadata>
+                    <manifest>
+                        <item id="ch1" href="ch1.xhtml" media-type="application/xhtml+xml"/>
+                    </manifest>
+                    <spine>
+                        <itemref idref="ch1"/>
+                    </spine>
+                </package>
+                """.trimIndent(),
+            )
+            zip.addText(
+                "OEBPS/ch1.xhtml",
+                """
+                <html xmlns="http://www.w3.org/1999/xhtml">
+                    <body>
+                        <h1>Bölüm 1</h1>
+                        <p>Eski EPUB 2 dosyası sorunsuz açılmalı.</p>
+                    </body>
+                </html>
+                """.trimIndent(),
+            )
+        }
+
+        val parsed = EpubBookParser().parse(file, fallbackTitle = "epub2")
+        assertEquals("EPUB 2 Test", parsed.title)
+        assertEquals("Yazar", parsed.author)
+        assertEquals(1, parsed.chapters.size)
+        assertTrue(
+            parsed.chapters[0].blocks.contains(ContentBlock.Paragraph("Eski EPUB 2 dosyası sorunsuz açılmalı.")),
+        )
+    }
+
     private fun ZipOutputStream.addText(entryName: String, content: String) {
         addBytes(entryName, content.toByteArray(Charsets.UTF_8))
     }

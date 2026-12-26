@@ -18,17 +18,22 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.unit.sp
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.BugReport
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.OpenInBrowser
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.TextFields
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LargeTopAppBar
 import androidx.compose.material3.MaterialTheme
@@ -54,6 +59,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.tekindev.telkit.BuildConfig
+import com.tekindev.telkit.data.logging.AppErrorLogger
 import com.tekindev.telkit.data.preferences.ReaderSettings
 import com.tekindev.telkit.data.preferences.TtsSettings
 import com.tekindev.telkit.domain.stats.ReadingStatsSummary
@@ -67,11 +73,17 @@ fun SettingsScreen(
     readerSettings: ReaderSettings,
     ttsSettings: TtsSettings,
     statsSummary: ReadingStatsSummary,
+    errorLogSizeLabel: String,
+    errorLogPreviewText: String?,
     onOpenThemesClick: () -> Unit,
     onOpenTypographyClick: () -> Unit,
     onOpenTtsClick: () -> Unit,
     onOpenStatsClick: () -> Unit,
     onOpenGitHubReleasesClick: () -> Unit,
+    onOpenErrorLogPreviewClick: () -> Unit,
+    onDismissErrorLogPreview: () -> Unit,
+    onConfirmSendErrorLogClick: () -> Unit,
+    onClearErrorLogClick: () -> Unit,
     onOpenGitHubRepoClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -155,6 +167,15 @@ fun SettingsScreen(
             )
 
             SettingsMenuCard(
+                icon = Icons.Rounded.BugReport,
+                title = "Hata Günlüğü Gönder",
+                subtitle = "$errorLogSizeLabel / 1 MB • Belge içeriği içermez",
+                accessibilityLabel = "Hata günlüğü gönder. ${AppErrorLogger.SUPPORT_EMAIL} adresine e-posta ile teknik kayıt gönder. Ön izlemeyi açmak için dokun. Boyut $errorLogSizeLabel. Belge içeriği içermez.",
+                trailingIcon = Icons.Rounded.Email,
+                onClick = onOpenErrorLogPreviewClick,
+            )
+
+            SettingsMenuCard(
                 icon = Icons.Rounded.Code,
                 title = "Hakkında",
                 subtitle = "Açık kaynaklı, çevrimdışı kitap okuyucu",
@@ -164,17 +185,102 @@ fun SettingsScreen(
         }
     }
 
+    if (errorLogPreviewText != null) {
+        AlertDialog(
+            onDismissRequest = onDismissErrorLogPreview,
+            title = { Text("Hata Günlüğü Ön İzleme") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Alıcı: ${AppErrorLogger.SUPPORT_EMAIL}\nGönderilecek dosya tam olarak aşağıdadır. Hiçbir kitap veya belge içeriği içermez.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 100.dp, max = 300.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                                .padding(12.dp),
+                        ) {
+                            Text(
+                                text = errorLogPreviewText,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    lineHeight = 16.sp,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = onConfirmSendErrorLogClick) {
+                    Text("E-posta ile Gönder")
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = onClearErrorLogClick) {
+                        Text("Temizle")
+                    }
+                    TextButton(onClick = onDismissErrorLogPreview) {
+                        Text("Kapat")
+                    }
+                }
+            },
+        )
+    }
+
     if (showAboutDialog) {
         AlertDialog(
             onDismissRequest = { showAboutDialog = false },
             title = { Text("Telkit Hakkında") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    InfoRow(label = "Uygulama", value = "Telkit")
-                    InfoRow(label = "Sürüm", value = "v${BuildConfig.VERSION_NAME}")
-                    InfoRow(label = "İzinler", value = "Yok (Tamamen çevrimdışı)")
-                    InfoRow(label = "Lisans", value = "MIT")
-                    InfoRow(label = "Kaynak", value = "github.com/tekindev/telkit")
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Text(
+                        text = "Telkit, kitaplarını ve belgelerini reklamsız, internetsiz ve göz yormadan okuyup dinleyebilmen için geliştirilmiş açık kaynaklı bir Android kitap okuyucusudur.",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = "• Desteklenen formatlar: EPUB, PDF, DOCX ve TXT",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "• Gizlilik: İnternet ve depolama izni istemez; kitapların ve notların yalnızca cihazında saklanır, hiçbir veri toplanmaz.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                        Text(
+                            text = "• Erişilebilirlik: TalkBack ekran okuyucu, çevrimdışı sesli okuma (TTS), yüksek kontrastlı temalar ve özelleştirilebilir yazı ayarlarıyla herkes için rahat okuma sunar.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        InfoRow(label = "Uygulama", value = "Telkit")
+                        InfoRow(label = "Sürüm", value = "v${BuildConfig.VERSION_NAME}")
+                        InfoRow(label = "Geliştirici", value = "tekindev")
+                        InfoRow(label = "Lisans", value = "MIT (Açık Kaynak)")
+                        InfoRow(label = "İletişim", value = AppErrorLogger.SUPPORT_EMAIL)
+                        InfoRow(label = "Kaynak Kod", value = "github.com/tekindev/telkit")
+                    }
                 }
             },
             confirmButton = {

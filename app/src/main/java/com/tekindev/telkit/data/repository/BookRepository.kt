@@ -14,6 +14,7 @@ import com.tekindev.telkit.data.local.BookEntity
 import com.tekindev.telkit.data.local.BookmarkEntity
 import com.tekindev.telkit.data.local.ReadingSessionEntity
 import com.tekindev.telkit.data.local.TelkitDatabase
+import com.tekindev.telkit.data.logging.AppErrorLogger
 import com.tekindev.telkit.data.parser.BookParserFactory
 import com.tekindev.telkit.domain.model.BookFormat
 import com.tekindev.telkit.domain.model.HighlightColor
@@ -160,19 +161,35 @@ class BookRepository(private val context: Context) {
             val tempFile = File(booksDir, "${UUID.randomUUID()}.tmp")
 
             try {
-                context.contentResolver.openInputStream(uri)?.use { input ->
+                val inputStream = context.contentResolver.openInputStream(uri)
+                    ?: runCatching {
+                        context.contentResolver.openFileDescriptor(uri, "r")?.let { pfd ->
+                            ParcelFileDescriptor.AutoCloseInputStream(pfd)
+                        }
+                    }.getOrNull()
+                    ?: throw IllegalStateException("Dosya okunamadı.")
+                inputStream.use { input ->
                     FileOutputStream(tempFile).use { output ->
                         input.copyTo(output)
                     }
-                } ?: throw IllegalStateException("Dosya okunamadı.")
+                }
+                if (tempFile.length() == 0L) {
+                    throw IllegalArgumentException("Seçilen dosya boş görünüyor.")
+                }
 
                 val mimeType = runCatching { context.contentResolver.getType(uri) }.getOrNull()
                 val format = BookFormat.fromFileName(displayName)
                     ?: BookFormat.fromMimeType(mimeType)
                     ?: detectFormatFromFile(tempFile)
-                    ?: throw IllegalArgumentException(
-                        "Desteklenmeyen dosya türü: $displayName. Lütfen EPUB, PDF, DOCX veya TXT dosyası seç.",
-                    )
+                    ?: run {
+                        AppErrorLogger.warn(
+                            tag = "IMPORT",
+                            message = "Desteklenmeyen dosya türü (mime=${mimeType ?: "yok"}, boyut=${tempFile.length()} B)",
+                        )
+                        throw IllegalArgumentException(
+                            "Desteklenmeyen dosya türü: $displayName. Lütfen EPUB, PDF, DOCX veya TXT dosyası seç.",
+                        )
+                    }
 
                 val targetFile = File(booksDir, "${UUID.randomUUID()}.${format.extension}")
                 if (!tempFile.renameTo(targetFile)) {
@@ -189,6 +206,11 @@ class BookRepository(private val context: Context) {
                 val parsed = try {
                     BookParserFactory.forFormat(format).parse(targetFile, fallbackTitle)
                 } catch (e: Exception) {
+                    AppErrorLogger.error(
+                        tag = "PARSER",
+                        message = "Kitap ayrıştırma hatası (format=${format.name}, boyut=${targetFile.length()} B)",
+                        throwable = e,
+                    )
                     targetFile.delete()
                     throw IllegalStateException(
                         "Kitap ayrıştırılamadı: ${e.localizedMessage ?: "Bilinmeyen hata"}",
@@ -262,12 +284,22 @@ class BookRepository(private val context: Context) {
             ParsedBookCache.load(context.filesDir, book.id)?.let { return@runCatching it }
             val file = File(book.filePath)
             if (!file.exists()) {
+                AppErrorLogger.error(
+                    tag = "PARSER",
+                    message = "Kitap dosyası bulunamadı (id=${book.id}, format=${book.format})",
+                )
                 throw IllegalStateException("Kitap dosyası cihazda bulunamadı.")
             }
             val format = BookFormat.fromStorageName(book.format)
             val parsed = BookParserFactory.forFormat(format).parse(file, book.title)
             ParsedBookCache.save(context.filesDir, book.id, parsed)
             parsed
+        }.onFailure { err ->
+            AppErrorLogger.error(
+                tag = "PARSER",
+                message = "Kitap yükleme hatası (id=${book.id}, format=${book.format})",
+                throwable = err,
+            )
         }
     }
 

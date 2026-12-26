@@ -1,7 +1,14 @@
 package com.tekindev.telkit.ui
 
+import android.content.ActivityNotFoundException
+import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
+import androidx.core.content.FileProvider
+import com.tekindev.telkit.BuildConfig
+import com.tekindev.telkit.data.logging.AppErrorLogger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
@@ -94,6 +101,8 @@ fun TelkitApp(
     }
 
     var isImporting by remember { mutableStateOf(false) }
+    var errorLogSizeBytes by remember { mutableStateOf(AppErrorLogger.getLogSizeBytes()) }
+    var errorLogPreviewText by remember { mutableStateOf<String?>(null) }
 
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -103,16 +112,116 @@ fun TelkitApp(
     val showBottomBar = currentRoute == TopLevelDestination.LIBRARY.route ||
         currentRoute == TopLevelDestination.SETTINGS.route
 
+    LaunchedEffect(currentRoute) {
+        if (currentRoute == TopLevelDestination.SETTINGS.route) {
+            errorLogSizeBytes = AppErrorLogger.getLogSizeBytes()
+        }
+    }
+
     fun openExternalUrl(url: String) {
         runCatching {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
-        }.onFailure {
+        }.onFailure { err ->
+            AppErrorLogger.warn(tag = "APP", message = "Harici bağlantı açılamadı (${err.javaClass.simpleName})")
             scope.launch {
                 snackbarHostState.showSnackbar("Bağlantı açılamadı.")
             }
+        }
+    }
+
+    fun openErrorLogPreview() {
+        scope.launch {
+            val content = withContext(Dispatchers.IO) {
+                runCatching { AppErrorLogger.buildExportContent(context) }
+            }
+            errorLogSizeBytes = AppErrorLogger.getLogSizeBytes()
+            content
+                .onSuccess { errorLogPreviewText = it }
+                .onFailure { err ->
+                    AppErrorLogger.error(tag = "LOG_MAIL", message = "Hata günlüğü ön izleme hazırlanamadı", throwable = err)
+                    snackbarHostState.showSnackbar("Hata günlüğü okunamadı.")
+                }
+        }
+    }
+
+    fun clearErrorLog() {
+        scope.launch {
+            withContext(Dispatchers.IO) {
+                AppErrorLogger.clearLogs()
+            }
+            errorLogSizeBytes = AppErrorLogger.getLogSizeBytes()
+            errorLogPreviewText = null
+            snackbarHostState.showSnackbar("Hata günlüğü temizlendi.")
+        }
+    }
+
+    fun sendErrorLogEmail() {
+        errorLogPreviewText = null
+        scope.launch {
+            val exportResult = withContext(Dispatchers.IO) {
+                runCatching { AppErrorLogger.prepareExportFile(context) }
+            }
+            errorLogSizeBytes = AppErrorLogger.getLogSizeBytes()
+
+            exportResult
+                .onSuccess { exportFile ->
+                    val uri = FileProvider.getUriForFile(
+                        context,
+                        "${BuildConfig.APPLICATION_ID}.fileprovider",
+                        exportFile,
+                    )
+                    val subject = "Telkit Hata Günlüğü (v${BuildConfig.VERSION_NAME})"
+                    val body = "Merhaba,\n\nTelkit v${BuildConfig.VERSION_NAME} teknik hata günlüğü ektedir. " +
+                        "Bu dosyada hiçbir kitap veya belge içeriği bulunmamaktadır.\n"
+
+                    val mailSelector = Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))
+                    val emailIntent = Intent(Intent.ACTION_SEND).apply {
+                        selector = mailSelector
+                        putExtra(Intent.EXTRA_EMAIL, arrayOf(AppErrorLogger.SUPPORT_EMAIL))
+                        putExtra(Intent.EXTRA_SUBJECT, subject)
+                        putExtra(Intent.EXTRA_TEXT, body)
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        clipData = ClipData.newRawUri("Telkit Hata Günlüğü", uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+
+                    val launched = runCatching {
+                        context.startActivity(emailIntent)
+                    }
+                    if (launched.isFailure) {
+                        val fallbackErr = launched.exceptionOrNull()
+                        if (fallbackErr !is ActivityNotFoundException) {
+                            AppErrorLogger.warn(
+                                tag = "LOG_MAIL",
+                                message = "E-posta seçicisi başarısız, paylaşım ekranına geçiliyor (${fallbackErr?.javaClass?.simpleName})",
+                            )
+                        }
+                        val plainShareIntent = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_EMAIL, arrayOf(AppErrorLogger.SUPPORT_EMAIL))
+                            putExtra(Intent.EXTRA_SUBJECT, subject)
+                            putExtra(Intent.EXTRA_TEXT, body)
+                            putExtra(Intent.EXTRA_STREAM, uri)
+                            clipData = ClipData.newRawUri("Telkit Hata Günlüğü", uri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        runCatching {
+                            context.startActivity(
+                                Intent.createChooser(plainShareIntent, "Hata günlüğünü e-posta ile gönder"),
+                            )
+                        }.onFailure { err ->
+                            AppErrorLogger.error(tag = "LOG_MAIL", message = "Hata günlüğü paylaşılamadı", throwable = err)
+                            snackbarHostState.showSnackbar("E-posta uygulaması açılamadı.")
+                        }
+                    }
+                }
+                .onFailure { err ->
+                    AppErrorLogger.error(tag = "LOG_MAIL", message = "Hata günlüğü dışa aktarılamadı", throwable = err)
+                    snackbarHostState.showSnackbar("Hata günlüğü hazırlanamadı.")
+                }
         }
     }
 
@@ -130,6 +239,10 @@ fun TelkitApp(
                     }
                 }
                 .onFailure { err ->
+                    AppErrorLogger.warn(
+                        tag = "IMPORT",
+                        message = "İçe aktarma başarısız (${err.javaClass.simpleName})",
+                    )
                     snackbarHostState.showSnackbar(
                         err.localizedMessage ?: "Kitap eklenirken hata oluştu.",
                     )
@@ -250,11 +363,17 @@ fun TelkitApp(
                         readerSettings = readerSettings,
                         ttsSettings = ttsSettings,
                         statsSummary = statsSummary,
+                        errorLogSizeLabel = AppErrorLogger.formatSize(errorLogSizeBytes),
+                        errorLogPreviewText = errorLogPreviewText,
                         onOpenThemesClick = { navController.navigate(THEME_SETTINGS_ROUTE) },
                         onOpenTypographyClick = { navController.navigate(TYPOGRAPHY_SETTINGS_ROUTE) },
                         onOpenTtsClick = { navController.navigate(TTS_SETTINGS_ROUTE) },
                         onOpenStatsClick = { navController.navigate(STATS_SETTINGS_ROUTE) },
                         onOpenGitHubReleasesClick = { openExternalUrl(GITHUB_RELEASES_URL) },
+                        onOpenErrorLogPreviewClick = { openErrorLogPreview() },
+                        onDismissErrorLogPreview = { errorLogPreviewText = null },
+                        onConfirmSendErrorLogClick = { sendErrorLogEmail() },
+                        onClearErrorLogClick = { clearErrorLog() },
                         onOpenGitHubRepoClick = { openExternalUrl(GITHUB_REPO_URL) },
                     )
                 }

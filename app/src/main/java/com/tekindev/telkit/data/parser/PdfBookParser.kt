@@ -1,20 +1,28 @@
 package com.tekindev.telkit.data.parser
 
+import com.tekindev.telkit.data.logging.AppErrorLogger
 import com.tekindev.telkit.domain.model.BookChapter
 import com.tekindev.telkit.domain.model.BookFormat
 import com.tekindev.telkit.domain.model.ContentBlock
 import com.tekindev.telkit.domain.model.ParsedBook
+import com.tom_roush.pdfbox.io.MemoryUsageSetting
 import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.pdmodel.encryption.InvalidPasswordException
 import com.tom_roush.pdfbox.text.PDFTextStripper
 import java.io.File
 
 class PdfBookParser : BookParser {
     override fun parse(file: File, fallbackTitle: String): ParsedBook {
-        PDDocument.load(file).use { document ->
-            val info = document.documentInformation
+        val document = try {
+            PDDocument.load(file, MemoryUsageSetting.setupMixed(MAX_RAM_BYTES))
+        } catch (e: InvalidPasswordException) {
+            throw IllegalStateException("Bu PDF şifre korumalı olduğu için açılamadı.", e)
+        }
+        document.use { doc ->
+            val info = doc.documentInformation
             val title = info?.title?.trim()?.takeIf { it.isNotBlank() } ?: fallbackTitle
             val author = info?.author?.trim()?.takeIf { it.isNotBlank() } ?: "Bilinmeyen Yazar"
-            val totalPages = document.numberOfPages
+            val totalPages = doc.numberOfPages
 
             if (totalPages <= 0) {
                 return ParsedBook(
@@ -45,20 +53,35 @@ class PdfBookParser : BookParser {
                 for (page in startPage..endPage) {
                     stripper.startPage = page
                     stripper.endPage = page
-                    val rawText = stripper.getText(document)
-                        .replace("\r\n", "\n")
-                        .replace('\r', '\n')
+                    val extracted = runCatching {
+                        stripper.getText(doc)
+                            .replace("\r\n", "\n")
+                            .replace('\r', '\n')
+                    }.onFailure { err ->
+                        AppErrorLogger.warn(
+                            tag = "PARSER",
+                            message = "PDF sayfa okuma atlandı (sayfa=$page, hata=${err.javaClass.simpleName})",
+                        )
+                    }
 
                     chapterBlocks.add(ContentBlock.Heading(2, "Sayfa $page"))
-                    val pageParagraphs = refoldParagraphs(rawText)
-                    if (pageParagraphs.isEmpty()) {
+                    if (extracted.isFailure) {
                         chapterBlocks.add(
                             ContentBlock.Paragraph(
-                                "Bu sayfada çıkarılabilir metin bulunamadı (taranmış görsel olabilir).",
+                                "Bu sayfanın metni okunamadı (hasarlı veya desteklenmeyen sayfa yapısı olabilir).",
                             ),
                         )
                     } else {
-                        pageParagraphs.forEach { chapterBlocks.add(ContentBlock.Paragraph(it)) }
+                        val pageParagraphs = refoldParagraphs(extracted.getOrDefault(""))
+                        if (pageParagraphs.isEmpty()) {
+                            chapterBlocks.add(
+                                ContentBlock.Paragraph(
+                                    "Bu sayfada çıkarılabilir metin bulunamadı (taranmış görsel olabilir).",
+                                ),
+                            )
+                        } else {
+                            pageParagraphs.forEach { chapterBlocks.add(ContentBlock.Paragraph(it)) }
+                        }
                     }
                 }
 
@@ -84,6 +107,10 @@ class PdfBookParser : BookParser {
                 chapters = chapters,
             )
         }
+    }
+
+    private companion object {
+        const val MAX_RAM_BYTES = 16L * 1024L * 1024L
     }
 
     private fun refoldParagraphs(rawText: String): List<String> {
